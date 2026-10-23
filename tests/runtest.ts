@@ -15,10 +15,8 @@ const config =
 };
 
 if (!config.CONNECTIP) {
-  const nets = networkInterfaces();
-  for (const name of Object.keys(nets))
-    if (nets[name] && nets[name]?.[0].address.startsWith("172.17."))
-      config.CONNECTIP = nets[name]![0].address;
+  // test.sh runs us on a private network with the proxy, so our own (only) external IPv4 address is where it can reach us
+  config.CONNECTIP = Object.values(networkInterfaces()).flat().find(addr => addr && addr.family === "IPv4" && !addr.internal)?.address ?? "";
   if (!config.CONNECTIP)
     throw new Error(`Unable to determine connect IP`);
 }
