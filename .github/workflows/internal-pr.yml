@@ -1,0 +1,22 @@
+name: Internal # auto-approve.yml refers to this workflow by name and file name
+
+on:
+  push:
+  pull_request: # fork PRs only: these get no secrets. Require approval for outside contributors in the repo's Actions settings
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  ci:
+    # Internal PRs are already built by their push, so only build pushes and PRs from forks
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ github.event.pull_request.head.sha || '' }}
+      ref_name: ${{ github.event.pull_request.head.ref || '' }}
+    secrets:
+      DOCKERHUB_REGISTRY_PASSWORD: ${{ secrets.DOCKERHUB_REGISTRY_PASSWORD }}
