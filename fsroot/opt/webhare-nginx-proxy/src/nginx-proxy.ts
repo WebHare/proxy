@@ -30,10 +30,18 @@ run({
       currentConfig.localhostport = parseInt(process.env.NGINXPROXY_LOCALHOSTPORT);
 
     if (opts.regenerate) {
-      Server.regenerateConfiguration().then(function () { console.log("regenerated configuration"); }).catch(e => console.error(e));
+      await Server.regenerateConfiguration();
+      console.log("regenerated configuration");
     } else {
       console.log("Running on port " + currentConfig.portnumber);
-      Server.run();
+      try {
+        await Server.run();
+      } catch (e) {
+        /* The RPC servers keep the process alive, so returning the error to runCli would leave us running without a
+           working configuration. Exit instead, so runsv restarts us */
+        console.error("[configserver] Startup failed:", e);
+        process.exit(1);
+      }
     }
 
   }

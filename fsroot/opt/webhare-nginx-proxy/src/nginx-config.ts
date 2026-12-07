@@ -393,5 +393,5 @@ export async function applyNginxConfig(configdata: string, saveconfig?: boolean)
   }
 
   if (saveconfig)
-    config.saveConfiguration();
+    await config.saveConfiguration();
 }

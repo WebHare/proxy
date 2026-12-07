@@ -101,7 +101,7 @@ async function updateConfiguration() {
 }
 
 export async function regenerateConfiguration() {
-  readSavedConfiguration();
+  await readSavedConfiguration();
   const configfile = NginxConfig.generateNginxConfig();
 
   const testresult = await NginxConfig.testNginxConfig(configfile);
@@ -113,7 +113,7 @@ export async function regenerateConfiguration() {
 }
 
 /// Starts the RPC server, starts handling incoming RPCs
-function startServer() {
+async function startServer() {
   const ssl_config_dir = Tools.ensureStorageDir("etc/ssl_config");
   let keyfile = "", certfile = "";
 
@@ -152,12 +152,12 @@ function startServer() {
   }
 
   console.log("[configserver] Regenerate nginx configuration");
-  updateConfiguration();
+  await updateConfiguration();
 }
 
-export function run() {
+export async function run() {
   console.log("[configserver] run");
-  readSavedConfiguration();
+  await readSavedConfiguration();
   console.log("[configserver] startServer");
-  startServer();
+  await startServer();
 }
