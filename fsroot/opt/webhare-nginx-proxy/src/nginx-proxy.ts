@@ -24,10 +24,8 @@ run({
 
     currentConfig.portnumber = opts.port;
 
-    if (opts.localhostport) {
+    if (opts.localhostport)
       currentConfig.localhostport = opts.localhostport;
-    } else if (process.env.NGINXPROXY_LOCALHOSTPORT)
-      currentConfig.localhostport = parseInt(process.env.NGINXPROXY_LOCALHOSTPORT);
 
     if (opts.regenerate) {
       await Server.regenerateConfiguration();

@@ -8,6 +8,8 @@
 - Fix a trailing comma in the `Server-Timing` header when adding the remote IP to a response without upstream timings
 - Remove the `--resetconfig` option of `nginx-proxy.ts`
 - Remove the `--configfolder` option of `nginx-proxy.ts`: it always uses `WEBHAREPROXY_DATAROOT`
+- Remove the unused `WEBHAREPROXY_PORT_HTTP`, `WEBHAREPROXY_PORT_HTTPS` and `WEBHAREPROXY_IN_CONTAINER` variables. Use `WEBHAREPROXY_INSECUREPORT` and `WEBHAREPROXY_SECUREPORT` to remap the listen ports
+- `NGINXPROXY_LOCALHOSTPORT` is no longer read: the configserver service always passes `WEBHAREPROXY_MGMT_HTTP` as the localhost port
 
 ## 4.3.0
 - Disable HTTP/2 to work around CVE-2026-123007

@@ -42,7 +42,7 @@ type Config = {
 };
 
 export const currentConfig: Config = {
-  portnumber: 5080,
+  portnumber: 5443,
 
   secretkey: "",
 
