@@ -2,9 +2,6 @@
   "name": "webhare-proxy",
   "version": "0.0.1",
   "description": "WebHare nginx proxy",
-  "bin": {
-    "nginx-config-server": "nginx-config-server.ts"
-  },
   "repository": {
     "type": "git",
     "url": "git+https://gitlab.webhare.com/webhare-opensource/proxy.git"
@@ -41,5 +38,5 @@
     "check": "tsc --project src/tsconfig.json && eslint --max-warnings 0 src"
   },
   "private": true,
-  "homepage": "https://gitlab.com/webhare/proxy#readme"
+  "homepage": "https://gitlab.webhare.com/webhare-opensource/proxy#readme"
 }

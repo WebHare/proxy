@@ -19,13 +19,11 @@ chown -R root:root /data/log
 # touch a marker to allow us to test later if cron is up
 touch /root/.hourly-cron-test-file
 
-if which letsencrypt >/dev/null 2>&1 ; then
-  # Move letsencrypt data folders to permanent storage
-  rm -rf /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt/
-  ln -sf /data/letsencrypt/etc /etc/letsencrypt
-  ln -sf /data/letsencrypt/lib /var/lib/letsencrypt
-  mkdir -p /data/letsencrypt/{etc,lib,log}
-fi
+# Move letsencrypt data folders to permanent storage
+rm -rf /etc/letsencrypt /var/lib/letsencrypt /var/log/letsencrypt/
+ln -sf /data/letsencrypt/etc /etc/letsencrypt
+ln -sf /data/letsencrypt/lib /var/lib/letsencrypt
+mkdir -p /data/letsencrypt/{etc,lib,log}
 
 # Proxy-specific startup: data folders, nginx cache permissions, Let's Encrypt for the admin host
 if ! /opt/container/init.sh; then
