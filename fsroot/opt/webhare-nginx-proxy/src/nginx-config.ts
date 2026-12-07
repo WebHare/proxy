@@ -10,15 +10,11 @@ import * as Tools from "./tools.ts";
 export const min_supported_version = 1;
 export const max_supported_version = 1;
 
-function comparePorts(a: { port: number; ipv6: boolean; ssl: boolean }, b: { port: number; ipv6: boolean; ssl: boolean }) {
-  if (a.port !== b.port)
-    return a.port < b.port;
+type Port = config.ClientHost["ports"][number];
+
+function isSamePort(a: Port, b: Port) {
   // The booleans might be undefined
-  if (!a.ipv6 !== !b.ipv6)
-    return !a.ipv6;
-  if (!a.ssl !== !b.ssl)
-    return !a.ssl;
-  return 0;
+  return a.port === b.port && !a.ipv6 === !b.ipv6 && !a.ssl === !b.ssl;
 }
 
 function generateLocationConfig(client: config.Client, host: config.ClientHost, upstreamurl: string, hostTweaks: config.HostTweaks) {
@@ -80,11 +76,11 @@ export function generateNginxConfig(override_client?: config.Client) {
   configFile += `
 user nginx;
 worker_processes auto;
-error_log ${config.currentConfig.data_storage_path}/log/error.log info;
-error_log ${config.currentConfig.data_storage_path}/log/emerg.log emerg;
-pid ${config.currentConfig.data_storage_path}/var/nginx.pid;
+error_log ${Tools.getDataPath("log/error.log")} info;
+error_log ${Tools.getDataPath("log/emerg.log")} emerg;
+pid ${Tools.getDataPath("var/nginx.pid")};
 
-include             ${config.currentConfig.data_storage_path}/etc/nginx-other/*.conf;
+include             ${Tools.getDataPath("etc/nginx-other/*.conf")};
 
 events {
   worker_connections 25000;
@@ -100,7 +96,7 @@ http {
                     '"$sent_http_content_type" $upstream_addr $ssl_protocol $ssl_cipher'
                     'rqt=$request_time uct=$upstream_connect_time uht=$upstream_header_time urt=$upstream_response_time';
 
-  access_log ${config.currentConfig.data_storage_path}/log/access.log main;
+  access_log ${Tools.getDataPath("log/access.log")} main;
   large_client_header_buffers 4 16k;
 
   sendfile            on;
@@ -110,7 +106,7 @@ http {
   types_hash_max_size 2048;
 
   include             ${process.env.WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/src/data/mime.types;
-  include             ${config.currentConfig.data_storage_path}/etc/nginx-http/*.conf;
+  include             ${Tools.getDataPath("etc/nginx-http/*.conf")};
   default_type        application/octet-stream;
 
   server_names_hash_bucket_size 256;
@@ -123,8 +119,8 @@ http {
   ssl_session_timeout 10m;
 
   #20 m = about 160.000 keys
-  proxy_cache_path ${config.currentConfig.data_storage_path}/cache/maincache levels=1:2 keys_zone=maincache:20m max_size=10g inactive=240m use_temp_path=off;
-  proxy_cache_path ${config.currentConfig.data_storage_path}/cache/authcache levels=1:2 keys_zone=authcache:10m max_size=1g  inactive=60m  use_temp_path=off;
+  proxy_cache_path ${Tools.getDataPath("cache/maincache")} levels=1:2 keys_zone=maincache:20m max_size=10g inactive=240m use_temp_path=off;
+  proxy_cache_path ${Tools.getDataPath("cache/authcache")} levels=1:2 keys_zone=authcache:10m max_size=1g  inactive=60m  use_temp_path=off;
 
   # Ensure Range support for file/image cache requests (they would return 200 on first hit was SendWebFile doesn't do Range)
   proxy_force_ranges on ;
@@ -145,14 +141,20 @@ http {
     "~^text/html" html;
     default "";
   }
+  # The upstream's own Server-Timing, preceded by a comma, to append to ours. Empty if the upstream sent none
+  map $upstream_http_server_timing $upstream_servertiming_suffix
+  {
+    "" "";
+    default ',$upstream_http_server_timing';
+  }
   map "$upstream_content_type:$upstream_http_x_webhare_proxyoptions" $servertiming
   {
     # Look for word (\\b..\\b) 'addremoteip' option (X-WebHare-ProxyOptions) enabled on a HTML (text/html) file. If set, we'll add the remote address. Quoted so it doesn't get truncated at ipv6 :
-    ~^html:.*\\baddremoteip\\b 'remoteip;desc="$remote_addr",$upstream_http_server_timing';
+    ~^html:.*\\baddremoteip\\b 'remoteip;desc="$remote_addr"$upstream_servertiming_suffix';
     default '$upstream_http_server_timing';
   }
 `;
-  const allports: config.Client["hosts"][number]["ports"] = [];
+  const allports: Port[] = [];
 
   let ip4bindto = process.env["WEBHAREPROXY_BINDTO_IPV4"] || '';
   if (ip4bindto)
@@ -183,7 +185,6 @@ http {
       server_name ${adminhostname};
       ssl_certificate ${certpath};
       ssl_certificate_key ${keypath};
-      ssl_protocols TLSv1.2 TLSv1.3;
 
       #WebHare 4.30 default cipher list:
       ssl_ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES128-SHA:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA;
@@ -200,7 +201,7 @@ http {
         proxy_pass http://127.0.0.1:5080/;
       }
 
-      include ${config.currentConfig.data_storage_path}/etc/nginx-adminserver/*.conf;
+      include ${Tools.getDataPath("etc/nginx-adminserver/*.conf")};
     }
 `;
   }
@@ -216,7 +217,6 @@ http {
 
   clients.forEach(client => {
     if (client.version < min_supported_version || client.version > max_supported_version) {
-      console.log('version problem');
       throw new Error("This Nginx installation does not support request format " + client.version + ", allowed are " + min_supported_version + "-" + max_supported_version);
     }
 
@@ -272,8 +272,7 @@ http {
         configFile +=
           `    listen ${port.ipv6 ? "[::]:" : ip4bindto}${portnr}${port.ssl ? " ssl" : ""};\n`;
 
-        const idx = allports.findIndex(a => (comparePorts(a, port) === 0));
-        if (idx === -1)
+        if (!allports.some(a => isSamePort(a, port)))
           allports.push(port);
       });
 
@@ -321,7 +320,6 @@ http {
   configFile +=
     "    ssl_certificate " + ssl_config_dir + "/ssl.crt;\n"
     + "    ssl_certificate_key " + ssl_config_dir + "/ssl.key;\n"
-    + "    ssl_protocols TLSv1.2 TLSv1.3;\n"
     + "    server_name _;\n"
     + "    return 404;\n"
     + "  }\n"
@@ -336,9 +334,10 @@ type ChildProcessOutput = {
   stderr: string;
 };
 
+/** Test a configuration with nginx -t. Throws if it's invalid */
 export async function testNginxConfig(configdata: string) {
   // Write the temporary config file
-  const testpath = Tools.ensureStorageDir() + "var/nginx.conf.test";
+  const testpath = Tools.ensureStorageDir("var") + "/nginx.conf.test";
   fs.writeFileSync(testpath, configdata);
 
   // Run the process, catch the return code and output
@@ -350,12 +349,10 @@ export async function testNginxConfig(configdata: string) {
 
   if (process_result !== 0)
     throw new Error(`Validation error, exitcode ${process_result}:\n${output.stdout}${output.stderr}`);
-
-  return process_result === 0;
 }
 
 export async function applyNginxConfig(configdata: string, saveconfig?: boolean) {
-  const finalpath = `${config.currentConfig.data_storage_path}/etc/nginx.conf`;
+  const finalpath = Tools.getDataPath("etc/nginx.conf");
   const testpath = finalpath + ".apply_tmp";
 
   const configsdir = Tools.ensureStorageDir("var/applied_configs");
@@ -366,12 +363,10 @@ export async function applyNginxConfig(configdata: string, saveconfig?: boolean)
   fs.writeFileSync(testpath, configdata);
   fs.renameSync(testpath, finalpath);
 
-  fs.writeFileSync(testpath, configdata);
-
   // Reload the configuration of nginx if its running
   let nginxpid;
   try {
-    nginxpid = fs.readFileSync(`${process.env.WEBHAREPROXY_DATAROOT}var/nginx.pid`);
+    nginxpid = fs.readFileSync(Tools.getDataPath("var/nginx.pid"));
   } catch (ignore) {
 
   }
@@ -387,5 +382,5 @@ export async function applyNginxConfig(configdata: string, saveconfig?: boolean)
   }
 
   if (saveconfig)
-    config.saveConfiguration();
+    await config.saveConfiguration();
 }

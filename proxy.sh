@@ -3,8 +3,7 @@
 set -eo pipefail
 cd "${0%/*}" || exit 1
 
-USEPODMAN=""
-DOCKERBUILDOPTS=()
+PODMANBUILDOPTS=(--security-opt label=disable)
 PUSH=""
 CONTAINERNAME=testproxy
 RUNBUILDER_PREFIX=""
@@ -13,11 +12,7 @@ WEBHAREPROXY_FSROOT="$(cd "${BASH_SOURCE%/*}/fsroot/" || exit 1 ; pwd)/"
 export WEBHAREPROXY_FSROOT
 
 while [[ $1 =~ ^-.* ]]; do
-  if [ "$1" == "--podman" ]; then
-    USEPODMAN="1"
-    DOCKERBUILDOPTS+=(--security-opt label=disable)
-    shift
-  elif [ "$1" == "--nopull" ]; then
+  if [ "$1" == "--nopull" ]; then
     NOPULL="1"
     shift
   elif [ "$1" == "--push" ]; then
@@ -30,31 +25,18 @@ while [[ $1 =~ ^-.* ]]; do
 done
 
 if [ -z "$NOPULL" ]; then
-  if [ -n "$USEPODMAN" ]; then
-    DOCKERBUILDOPTS+=(--pull=newer)
-  else
-    DOCKERBUILDOPTS+=(--pull)
-  fi
+  PODMANBUILDOPTS+=(--pull=newer)
 fi
 
 RunBuilder()
 {
   local retval
-  if [ -z "$USEPODMAN" ]; then
-    echo "$(date) docker" "$@" >&2
-    $RUNBUILDER_PREFIX docker "$@" ; retval="$?"
-    if [ "$retval" != "0" ]; then
-      echo "$(date) docker returned errorcode $retval" >&2
-    fi
-    return $retval
-  else
-    echo "$(date) podman" "$@" >&2
-    $RUNBUILDER_PREFIX podman "$@" ; retval="$?"
-    if [ "$retval" != "0" ]; then
-      echo "$(date) podman returned errorcode $retval" >&2
-    fi
-    return $retval
+  echo "$(date) podman" "$@" >&2
+  $RUNBUILDER_PREFIX podman "$@" ; retval="$?"
+  if [ "$retval" != "0" ]; then
+    echo "$(date) podman returned errorcode $retval" >&2
   fi
+  return $retval
 }
 
 if [ -n "$CI_COMMIT_REF_NAME" ]; then
@@ -66,21 +48,27 @@ fi
 
 if [ "$1" == "runlocal" ] || [ "$1" == "check" ]; then
   # Ensures our packages are up to date
-  "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/install.sh"
+  npm install --prefix "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/"
+  npm run build:admin --prefix "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/"
   # Verify code first
-  if ! "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/node_modules/.bin/tsc" --project "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/src/tsconfig.json" ; then
-    echo "TypeScript compilation failed"
+  if ! npm run check --prefix "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/" ; then
+    echo "Code check (TypeScript and ESLint) failed"
     exit 1
   fi
 fi
 
 if [ "$1" == "build" ]; then
 
+  # The version shown in the admin interface: the tag for tagged builds, otherwise the branch and commit.
+  # CI checks out a detached commit without tags, so prefer its variables over asking git
+  if [ -n "$CI_COMMIT_TAG" ]; then
+    PROXY_VERSION="$CI_COMMIT_TAG"
+  elif ! PROXY_VERSION="$(git describe --tags --exact-match 2>/dev/null)"; then
+    PROXY_VERSION="${CI_COMMIT_BRANCH:-$(git rev-parse --abbrev-ref HEAD)} $(git rev-parse --short HEAD)"
+  fi
   mkdir -p fsroot/opt/container/etc
-  git rev-parse HEAD > fsroot/opt/container/etc/proxy-version
-
-  # CI checkouts break the actual branch reported by git, so in that case we take it from the vars
-  echo "${CI_COMMIT_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}" > fsroot/opt/container/etc/proxy-branch
+  echo "$PROXY_VERSION" > fsroot/opt/container/etc/proxy-version
+  rm -f fsroot/opt/container/etc/proxy-branch
 
   # WebHare/SV integration
 
@@ -96,25 +84,23 @@ if [ "$1" == "build" ]; then
   fi
 
   # Record CI information so we can verify eg. if this image really matches the most recent build
-  DOCKERBUILDOPTS+=(--build-arg "CI_COMMIT_SHA=$CI_COMMIT_SHA")
-  DOCKERBUILDOPTS+=(--build-arg "CI_COMMIT_REF_NAME=$CI_COMMIT_REF_NAME")
-  DOCKERBUILDOPTS+=(--build-arg "CI_COMMIT_TIMESTAMP=$CI_COMMIT_TIMESTAMP")
-  DOCKERBUILDOPTS+=(--build-arg "CI_PIPELINE_ID=$CI_PIPELINE_ID")
-  DOCKERBUILDOPTS+=(--build-arg "CI_COMMIT_TAG=$CI_COMMIT_TAG")
-  DOCKERBUILDOPTS+=(--tag "$TAG")
-  DOCKERBUILDOPTS+=(--progress plain)
+  PODMANBUILDOPTS+=(--build-arg "CI_COMMIT_SHA=$CI_COMMIT_SHA")
+  PODMANBUILDOPTS+=(--build-arg "CI_COMMIT_REF_NAME=$CI_COMMIT_REF_NAME")
+  PODMANBUILDOPTS+=(--build-arg "CI_COMMIT_TIMESTAMP=$CI_COMMIT_TIMESTAMP")
+  PODMANBUILDOPTS+=(--build-arg "CI_PIPELINE_ID=$CI_PIPELINE_ID")
+  PODMANBUILDOPTS+=(--build-arg "CI_COMMIT_TAG=$CI_COMMIT_TAG")
+  PODMANBUILDOPTS+=(--tag "$TAG")
+  PODMANBUILDOPTS+=(--progress plain)
 
-  export DOCKER_BUILDKIT=1
-
-  if ! RunBuilder build "${DOCKERBUILDOPTS[@]}" . ; then
-    echo "Docker build failed"
+  if ! RunBuilder build "${PODMANBUILDOPTS[@]}" . ; then
+    echo "Podman build failed"
     exit 1
   fi
 
   if [ "$PUSH" == "1" ]; then
     if ! RunBuilder push "$TAG" ; then
       echo Push failed for tag: "$TAG"
-      echo You may need to login: docker login
+      echo You may need to login: podman login
       exit 1
     fi
     echo Pushed: "$TAG"
@@ -130,9 +116,9 @@ if [ "$1" = "getproxykey" ]; then
   RUNBUILDER_PREFIX="exec" RunBuilder exec $CONTAINERNAME /opt/container/get-proxy-key.sh
 fi
 
-DOCKERARGS="-v $(pwd)/runtimedata:/opt/webhare-proxy-data/ -eWEBHAREPROXY_ADMINHOSTNAME=127.0.0.1 -p 41080:80 -p 41443:443 -p 45443:5443 --name $CONTAINERNAME"
-DEVELOPRUNCMD="RunBuilder run -v $(pwd)/fsroot/opt/webhare-nginx-proxy/src:/opt/webhare-nginx-proxy/src $DOCKERARGS"
-LIVERUNCMD="RunBuilder run $DOCKERARGS"
+PODMANARGS="-v $(pwd)/runtimedata:/opt/webhare-proxy-data/ -eWEBHAREPROXY_ADMINHOSTNAME=127.0.0.1 -p 41080:80 -p 41443:443 -p 45443:5443 --name $CONTAINERNAME"
+DEVELOPRUNCMD="RunBuilder run -v $(pwd)/fsroot/opt/webhare-nginx-proxy/src:/opt/webhare-nginx-proxy/src $PODMANARGS"
+LIVERUNCMD="RunBuilder run $PODMANARGS"
 
 if [ "$1" = "run" ]; then
   RunBuilder kill $CONTAINERNAME || true
@@ -164,8 +150,6 @@ if [ "$1" = "runlocal" ]; then
 
   [ -n "$WEBHAREPROXY_DATAROOT" ] || export WEBHAREPROXY_DATAROOT="$(cd "${WEBHAREPROXY_FSROOT}.." || exit 1 ; pwd)/localdata/"
   [ -n "$WEBHAREPROXY_ADMINHOSTNAME" ] || export WEBHAREPROXY_ADMINHOSTNAME=localhost
-  export WEBHAREPROXY_PORT_HTTP=80
-  export WEBHAREPROXY_PORT_HTTPS=443
   export WEBHAREPROXY_MGMT_HTTP=5080
   export WEBHAREPROXY_MGMT_HTTPS=5443
 

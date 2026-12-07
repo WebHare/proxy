@@ -1,4 +1,21 @@
 # Changelog
+## 5.0.0
+- The image is now based on CentOS Stream 10 instead of AlmaLinux 10, and is built and tested with Podman instead of Docker
+- Images are built by GitHub Actions and published to `ghcr.io/webhare/proxy` and Docker Hub
+- The default branch was renamed from `master` to `main`: use the `:main` image tag instead of `:master`
+- The admin interface was rebuilt without React and Material UI, and no longer loads fonts or images from other sites
+- stunnel is no longer included in the image
+- Fix a trailing comma in the `Server-Timing` header when adding the remote IP to a response without upstream timings
+- Remove the `--resetconfig` option of `nginx-proxy.ts`
+- Remove the `--configfolder` option of `nginx-proxy.ts`: it always uses `WEBHAREPROXY_DATAROOT`
+- Remove the unused `WEBHAREPROXY_PORT_HTTP`, `WEBHAREPROXY_PORT_HTTPS` and `WEBHAREPROXY_IN_CONTAINER` variables. Use `WEBHAREPROXY_INSECUREPORT` and `WEBHAREPROXY_SECUREPORT` to remap the listen ports
+- `NGINXPROXY_LOCALHOSTPORT` is no longer read: the configserver service always passes `WEBHAREPROXY_MGMT_HTTP` as the localhost port
+
+## 4.3.0
+- Disable HTTP/2 to work around CVE-2026-123007
+- Install nginx from nginx.org (F5) instead of the distribution's package
+- Re-enable HTTP/2
+
 ## 3.4.2
 - Increase upstream accepted header sizes (to support larger wrdauth cookies)
 

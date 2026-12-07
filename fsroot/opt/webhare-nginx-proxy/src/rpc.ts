@@ -1,5 +1,6 @@
 import * as fs from "fs";
-import { Agent, request } from "undici";
+import * as http from "http";
+import * as https from "https";
 
 import { currentConfig, type Client, waitForConfigChange } from "./config.ts";
 import * as Tools from "./tools.ts";
@@ -8,14 +9,7 @@ import { omit, sleep } from "@webhare/std";
 
 let currentversion = '';
 
-const verificationDispatcher = new Agent({
-  connect: {
-    rejectUnauthorized: false
-  }
-});
-
 async function verifyClient(reverseaddress: string, verificationurl: string) {
-  const parsed_reverseaddr = new URL(reverseaddress);
   const parsed_verificationurl = new URL(verificationurl);
 
   const target = new URL(reverseaddress);
@@ -23,17 +17,26 @@ async function verifyClient(reverseaddress: string, verificationurl: string) {
   target.search = parsed_verificationurl.search;
 
   try {
-    const { statusCode, body } = await request(target, {
-      method: "GET",
-      dispatcher: verificationDispatcher,
-      signal: AbortSignal.timeout(10000),
-      headers: {
-        Host: parsed_verificationurl.hostname,
-        "X-Forwarded-Proto": "https"
-      }
+    const { statusCode, responseBody } = await new Promise<{ statusCode: number | undefined; responseBody: string }>((resolve, reject) => {
+      const request = target.protocol === "https:" ? https.request : http.request;
+      const req = request(target, {
+        method: "GET",
+        rejectUnauthorized: false,
+        signal: AbortSignal.timeout(10000),
+        headers: {
+          Host: parsed_verificationurl.hostname,
+          "X-Forwarded-Proto": "https"
+        }
+      }, response => {
+        let body = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => body += chunk);
+        response.on("error", reject);
+        response.on("end", () => resolve({ statusCode: response.statusCode, responseBody: body }));
+      });
+      req.on("error", reject);
+      req.end();
     });
-
-    const responseBody = await body.text();
 
     if (statusCode === 200 && responseBody === "ok")
       return;
@@ -111,9 +114,7 @@ export async function registerProxyClient(newconfig: Client & { secretkey: strin
   const configfile = NginxConfig.generateNginxConfig(new_client);
 
   // Test that generated newconfig file
-  const testresult = await NginxConfig.testNginxConfig(configfile);
-  if (!testresult)
-    throw new Error("Configuration did not validate");
+  await NginxConfig.testNginxConfig(configfile);
 
   // Apply the changes to the client, and generate+deploy the final newconfig
   const clientIdx = currentConfig.clients.findIndex(i => i.id === newconfig.id);
@@ -178,7 +179,7 @@ export async function getGUIState(counter: number) {
             id: c.id,
             lastregistration: c.lastregistration,
             lastset: c.lastset,
-            hosts: c.hosts.map(host => ({ servernames: host.servernames, with_cert: Boolean(host.ssl_keypair) }))
+            hosts: c.hosts.map(host => ({ servernames: host.servernames }))
           });
       }),
       currentversion: currentversion
@@ -187,7 +188,7 @@ export async function getGUIState(counter: number) {
 
 try {
   const base = Tools.getFSPath("/opt/container/etc");
-  currentversion = fs.readFileSync(base + "/proxy-branch").toString() + " " + fs.readFileSync(base + "/proxy-version").toString();
+  currentversion = fs.readFileSync(base + "/proxy-version", "utf8").trim();
 } catch (e) {
 }
 

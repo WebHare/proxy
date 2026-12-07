@@ -32,11 +32,7 @@ export type Client = {
 };
 
 type Config = {
-  /** @deprecated use getDataPath */
-  data_storage_path: string;
-  listenport: number;
   portnumber: number;
-  listenip: string;
 
   secretkey: string;
   clients: Client[];
@@ -46,10 +42,7 @@ type Config = {
 };
 
 export const currentConfig: Config = {
-  data_storage_path: process.env["WEBHAREPROXY_DATAROOT"] || "",
-  portnumber: 5080,
-  listenport: Number(process.env["WEBHAREPROXY_MGMT_HTTP"]) || 0,
-  listenip: "127.0.0.1",
+  portnumber: 5443,
 
   secretkey: "",
 
@@ -77,7 +70,7 @@ export type ConfigTweaks = z.infer<typeof TweaksFileFormat>;
 export type HostTweaks = NonNullable<ConfigTweaks["server"]>[string];
 
 export function loadTweaks(): ConfigTweaks {
-  const tweaksFile = getDataPath("/etc/tweaks.yml");
+  const tweaksFile = getDataPath("etc/tweaks.yml");
   if (fs.existsSync(tweaksFile)) {
     return TweaksFileFormat.parse(YAML.parse(fs.readFileSync(tweaksFile, "utf8")));
   }
@@ -87,7 +80,7 @@ export function loadTweaks(): ConfigTweaks {
 /// Read the last valid configuration from disk
 export async function readSavedConfiguration() {
   try {
-    const saved_config = fs.readFileSync(currentConfig.data_storage_path + "/var/config.json", "utf-8");
+    const saved_config = fs.readFileSync(getDataPath("var/config.json"), "utf-8");
     if (saved_config) {
       const parsed_config = JSON.parse(saved_config);
       if (parsed_config) {
@@ -101,7 +94,7 @@ export async function readSavedConfiguration() {
   }
 
   try {
-    currentConfig.secretkey = fs.readFileSync(currentConfig.data_storage_path + "/etc/secret.key", "utf8").trim();
+    currentConfig.secretkey = fs.readFileSync(getDataPath("etc/secret.key"), "utf8").trim();
   } catch (e) {
     console.log("[configserver] No persistent key on disk, regenerate", String(e));
   }
@@ -109,7 +102,7 @@ export async function readSavedConfiguration() {
   if (!currentConfig.secretkey) {
     //only write the key if we just created it, not every config save
     currentConfig.secretkey = crypto.randomBytes(32).toString("hex");
-    await storeDiskFile(currentConfig.data_storage_path + "/etc/secret.key", currentConfig.secretkey + "\n");
+    await storeDiskFile(getDataPath("etc/secret.key"), currentConfig.secretkey + "\n");
     console.log("[configserver] Written key to disk");
   }
 
@@ -126,7 +119,7 @@ export async function saveConfiguration() {
       counter: currentConfig.counter
     }, null, 2); //prettify output
 
-  await storeDiskFile(currentConfig.data_storage_path + "/var/config.json", saved_config, { overwrite: true });
+  await storeDiskFile(getDataPath("var/config.json"), saved_config, { overwrite: true });
 
   if (waitresolve) {
     waitresolve(currentConfig.counter);
@@ -138,7 +131,7 @@ export async function saveConfiguration() {
 }
 
 export function waitForConfigChange(counter: number) {
-  if (counter != currentConfig.counter)
+  if (counter !== currentConfig.counter)
     return Promise.resolve(currentConfig.counter);
   if (!waitpromise)
     waitpromise = new Promise(resolve => waitresolve = resolve);

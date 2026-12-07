@@ -6,8 +6,8 @@
 # run tests!
 
 # Verify code first
-if ! "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/node_modules/.bin/tsc" --project "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/src/tsconfig.json" ; then
-  echo "TypeScript compilation failed"
+if ! npm run check --prefix "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/" ; then
+  echo "Code check (TypeScript and ESLint) failed"
   exit 1
 fi
 

@@ -1,8 +1,7 @@
 import * as fs from "fs";
-import { type IncomingMessage, type ServerResponse } from "http";
+import type { IncomingMessage, ServerResponse } from "http";
 import * as http from "http";
 import * as https from "https";
-import BasicAuth from 'basic-auth';
 import * as Path from 'path';
 
 import { currentConfig, readSavedConfiguration } from './config.ts';
@@ -14,8 +13,9 @@ import { throwError } from "@webhare/std";
 
 function handleRequest(req: http.IncomingMessage, postdata: string, res: http.ServerResponse) {
   // Handle basic authentication
-  const auth = BasicAuth(req);
-  if (!auth || auth.name != "webhare" || auth.pass != currentConfig.secretkey) {
+  const auth = req.headers.authorization?.match(/^ *Basic +([A-Za-z0-9._~+/-]+=*) *$/i);
+  const credentials = auth && Buffer.from(auth[1], "base64").toString("utf8");
+  if (credentials !== `webhare:${currentConfig.secretkey}`) {
     res.statusCode = 401;
     res.setHeader('WWW-Authenticate', 'Basic realm="WebHare Proxy"');
     return res.end('Access denied');
@@ -23,9 +23,9 @@ function handleRequest(req: http.IncomingMessage, postdata: string, res: http.Se
 
   req.url ??= "/";
 
-  if (req.method == "POST" && req.url.match(/^\/rpc(\?.*)?$/))
+  if (req.method === "POST" && req.url.match(/^\/rpc(\?.*)?$/))
     return handleRPCRequest(req, postdata, res);
-  if (req.method == "POST" && req.url.match(/^\/admin\/rpc(\?.*)?$/))
+  if (req.method === "POST" && req.url.match(/^\/admin\/rpc(\?.*)?$/))
     return handleRPCRequest(req, postdata, res);
 
   let geturl = req.url;
@@ -70,10 +70,10 @@ function handleRPCRequest(req: IncomingMessage, jsondata: string, res: ServerRes
     return RPCSupport.sendReply(res, { code: -32700, message: "Could not parse request" });
   }
 
-  if (typeof decoded != "object" || !decoded)
+  if (typeof decoded !== "object" || !decoded)
     return RPCSupport.sendReply(res, { code: -32600, message: "Invalid request, not an object" });
 
-  if (typeof decoded.method != "string")
+  if (typeof decoded.method !== "string")
     return RPCSupport.sendReply(res, { code: -32600, message: "Invalid request, missing method" }, null, decoded.id);
   if (!Array.isArray(decoded.params))
     return RPCSupport.sendReply(res, { code: -32600, message: "Invalid request, missing params" }, null, decoded.id);
@@ -87,33 +87,29 @@ function handleRPCRequest(req: IncomingMessage, jsondata: string, res: ServerRes
     .then(result => RPCSupport.sendReply(res, null, result, decoded.id), error => RPCSupport.sendReply(res, { code: -32604, message: error.stack }));
 }
 
-export async function updateConfiguration() {
+async function updateConfiguration() {
   // Generate the config
   const configfile = NginxConfig.generateNginxConfig();
 
   // Test that generated config file
-  const testresult = await NginxConfig.testNginxConfig(configfile);
-  if (!testresult)
-    throw new Error("Initial configuration did not validate");
+  await NginxConfig.testNginxConfig(configfile);
 
   await NginxConfig.applyNginxConfig(configfile);
   console.log("Nginx configuration updated");
 }
 
 export async function regenerateConfiguration() {
-  readSavedConfiguration();
+  await readSavedConfiguration();
   const configfile = NginxConfig.generateNginxConfig();
 
-  const testresult = await NginxConfig.testNginxConfig(configfile);
-  if (!testresult)
-    throw new Error("Generated configuration did not validate");
+  await NginxConfig.testNginxConfig(configfile);
 
   await NginxConfig.applyNginxConfig(configfile);
   console.log("Nginx configuration updated");
 }
 
 /// Starts the RPC server, starts handling incoming RPCs
-function startServer() {
+async function startServer() {
   const ssl_config_dir = Tools.ensureStorageDir("etc/ssl_config");
   let keyfile = "", certfile = "";
 
@@ -152,12 +148,12 @@ function startServer() {
   }
 
   console.log("[configserver] Regenerate nginx configuration");
-  updateConfiguration();
+  await updateConfiguration();
 }
 
-export function run() {
+export async function run() {
   console.log("[configserver] run");
-  readSavedConfiguration();
+  await readSavedConfiguration();
   console.log("[configserver] startServer");
-  startServer();
+  await startServer();
 }
