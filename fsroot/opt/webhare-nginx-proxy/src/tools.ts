@@ -1,5 +1,3 @@
-"use strict";
-
 import { throwError } from "@webhare/std";
 import * as fs from "fs";
 import * as os from 'os';

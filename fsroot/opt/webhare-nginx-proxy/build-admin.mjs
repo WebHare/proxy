@@ -28,9 +28,6 @@ const buildOptions = {
   target: ['es2018'],
   sourcemap: isProduction ? false : 'linked',
   minify: isProduction,
-  define: {
-    'process.env.NODE_ENV': JSON.stringify(isProduction ? 'production' : 'development')
-  },
   loader: { '.svg': 'dataurl' },
   logLevel: 'info'
 };

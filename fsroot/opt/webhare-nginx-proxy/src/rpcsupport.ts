@@ -1,5 +1,3 @@
-"use strict";
-
 import type { ServerResponse } from "http";
 
 export function sendReply(res: ServerResponse, error: { code: number; message: string }, result?: null, id?: string | number): void;

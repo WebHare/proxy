@@ -114,9 +114,7 @@ export async function registerProxyClient(newconfig: Client & { secretkey: strin
   const configfile = NginxConfig.generateNginxConfig(new_client);
 
   // Test that generated newconfig file
-  const testresult = await NginxConfig.testNginxConfig(configfile);
-  if (!testresult)
-    throw new Error("Configuration did not validate");
+  await NginxConfig.testNginxConfig(configfile);
 
   // Apply the changes to the client, and generate+deploy the final newconfig
   const clientIdx = currentConfig.clients.findIndex(i => i.id === newconfig.id);

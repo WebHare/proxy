@@ -32,9 +32,7 @@ export type Client = {
 };
 
 type Config = {
-  listenport: number;
   portnumber: number;
-  listenip: string;
 
   secretkey: string;
   clients: Client[];
@@ -45,8 +43,6 @@ type Config = {
 
 export const currentConfig: Config = {
   portnumber: 5080,
-  listenport: Number(process.env["WEBHAREPROXY_MGMT_HTTP"]) || 0,
-  listenip: "127.0.0.1",
 
   secretkey: "",
 

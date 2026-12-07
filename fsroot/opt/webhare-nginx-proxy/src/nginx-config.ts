@@ -10,15 +10,11 @@ import * as Tools from "./tools.ts";
 export const min_supported_version = 1;
 export const max_supported_version = 1;
 
-function comparePorts(a: { port: number; ipv6: boolean; ssl: boolean }, b: { port: number; ipv6: boolean; ssl: boolean }) {
-  if (a.port !== b.port)
-    return a.port < b.port;
+type Port = config.ClientHost["ports"][number];
+
+function isSamePort(a: Port, b: Port) {
   // The booleans might be undefined
-  if (!a.ipv6 !== !b.ipv6)
-    return !a.ipv6;
-  if (!a.ssl !== !b.ssl)
-    return !a.ssl;
-  return 0;
+  return a.port === b.port && !a.ipv6 === !b.ipv6 && !a.ssl === !b.ssl;
 }
 
 function generateLocationConfig(client: config.Client, host: config.ClientHost, upstreamurl: string, hostTweaks: config.HostTweaks) {
@@ -158,7 +154,7 @@ http {
     default '$upstream_http_server_timing';
   }
 `;
-  const allports: config.Client["hosts"][number]["ports"] = [];
+  const allports: Port[] = [];
 
   let ip4bindto = process.env["WEBHAREPROXY_BINDTO_IPV4"] || '';
   if (ip4bindto)
@@ -189,7 +185,6 @@ http {
       server_name ${adminhostname};
       ssl_certificate ${certpath};
       ssl_certificate_key ${keypath};
-      ssl_protocols TLSv1.2 TLSv1.3;
 
       #WebHare 4.30 default cipher list:
       ssl_ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES128-SHA:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA;
@@ -222,7 +217,6 @@ http {
 
   clients.forEach(client => {
     if (client.version < min_supported_version || client.version > max_supported_version) {
-      console.log('version problem');
       throw new Error("This Nginx installation does not support request format " + client.version + ", allowed are " + min_supported_version + "-" + max_supported_version);
     }
 
@@ -278,8 +272,7 @@ http {
         configFile +=
           `    listen ${port.ipv6 ? "[::]:" : ip4bindto}${portnr}${port.ssl ? " ssl" : ""};\n`;
 
-        const idx = allports.findIndex(a => (comparePorts(a, port) === 0));
-        if (idx === -1)
+        if (!allports.some(a => isSamePort(a, port)))
           allports.push(port);
       });
 
@@ -327,7 +320,6 @@ http {
   configFile +=
     "    ssl_certificate " + ssl_config_dir + "/ssl.crt;\n"
     + "    ssl_certificate_key " + ssl_config_dir + "/ssl.key;\n"
-    + "    ssl_protocols TLSv1.2 TLSv1.3;\n"
     + "    server_name _;\n"
     + "    return 404;\n"
     + "  }\n"
@@ -342,6 +334,7 @@ type ChildProcessOutput = {
   stderr: string;
 };
 
+/** Test a configuration with nginx -t. Throws if it's invalid */
 export async function testNginxConfig(configdata: string) {
   // Write the temporary config file
   const testpath = Tools.ensureStorageDir("var") + "/nginx.conf.test";
@@ -356,8 +349,6 @@ export async function testNginxConfig(configdata: string) {
 
   if (process_result !== 0)
     throw new Error(`Validation error, exitcode ${process_result}:\n${output.stdout}${output.stderr}`);
-
-  return process_result === 0;
 }
 
 export async function applyNginxConfig(configdata: string, saveconfig?: boolean) {
@@ -371,8 +362,6 @@ export async function applyNginxConfig(configdata: string, saveconfig?: boolean)
   // Write the configuration file, and move it over the old file
   fs.writeFileSync(testpath, configdata);
   fs.renameSync(testpath, finalpath);
-
-  fs.writeFileSync(testpath, configdata);
 
   // Reload the configuration of nginx if its running
   let nginxpid;

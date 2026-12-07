@@ -92,9 +92,7 @@ async function updateConfiguration() {
   const configfile = NginxConfig.generateNginxConfig();
 
   // Test that generated config file
-  const testresult = await NginxConfig.testNginxConfig(configfile);
-  if (!testresult)
-    throw new Error("Initial configuration did not validate");
+  await NginxConfig.testNginxConfig(configfile);
 
   await NginxConfig.applyNginxConfig(configfile);
   console.log("Nginx configuration updated");
@@ -104,9 +102,7 @@ export async function regenerateConfiguration() {
   await readSavedConfiguration();
   const configfile = NginxConfig.generateNginxConfig();
 
-  const testresult = await NginxConfig.testNginxConfig(configfile);
-  if (!testresult)
-    throw new Error("Generated configuration did not validate");
+  await NginxConfig.testNginxConfig(configfile);
 
   await NginxConfig.applyNginxConfig(configfile);
   console.log("Nginx configuration updated");
