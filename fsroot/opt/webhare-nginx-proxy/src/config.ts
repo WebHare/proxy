@@ -135,7 +135,7 @@ export async function saveConfiguration() {
 }
 
 export function waitForConfigChange(counter: number) {
-  if (counter != currentConfig.counter)
+  if (counter !== currentConfig.counter)
     return Promise.resolve(currentConfig.counter);
   if (!waitpromise)
     waitpromise = new Promise(resolve => waitresolve = resolve);

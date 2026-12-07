@@ -10,7 +10,6 @@ import { omit, sleep } from "@webhare/std";
 let currentversion = '';
 
 async function verifyClient(reverseaddress: string, verificationurl: string) {
-  const parsed_reverseaddr = new URL(reverseaddress);
   const parsed_verificationurl = new URL(verificationurl);
 
   const target = new URL(reverseaddress);
@@ -29,11 +28,11 @@ async function verifyClient(reverseaddress: string, verificationurl: string) {
           "X-Forwarded-Proto": "https"
         }
       }, response => {
-        let responseBody = "";
+        let body = "";
         response.setEncoding("utf8");
-        response.on("data", (chunk: string) => responseBody += chunk);
+        response.on("data", (chunk: string) => body += chunk);
         response.on("error", reject);
-        response.on("end", () => resolve({ statusCode: response.statusCode, responseBody }));
+        response.on("end", () => resolve({ statusCode: response.statusCode, responseBody: body }));
       });
       req.on("error", reject);
       req.end();

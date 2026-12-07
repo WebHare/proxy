@@ -1,5 +1,5 @@
 import * as fs from "fs";
-import { type IncomingMessage, type ServerResponse } from "http";
+import type { IncomingMessage, ServerResponse } from "http";
 import * as http from "http";
 import * as https from "https";
 import * as Path from 'path';
@@ -23,9 +23,9 @@ function handleRequest(req: http.IncomingMessage, postdata: string, res: http.Se
 
   req.url ??= "/";
 
-  if (req.method == "POST" && req.url.match(/^\/rpc(\?.*)?$/))
+  if (req.method === "POST" && req.url.match(/^\/rpc(\?.*)?$/))
     return handleRPCRequest(req, postdata, res);
-  if (req.method == "POST" && req.url.match(/^\/admin\/rpc(\?.*)?$/))
+  if (req.method === "POST" && req.url.match(/^\/admin\/rpc(\?.*)?$/))
     return handleRPCRequest(req, postdata, res);
 
   let geturl = req.url;
@@ -70,10 +70,10 @@ function handleRPCRequest(req: IncomingMessage, jsondata: string, res: ServerRes
     return RPCSupport.sendReply(res, { code: -32700, message: "Could not parse request" });
   }
 
-  if (typeof decoded != "object" || !decoded)
+  if (typeof decoded !== "object" || !decoded)
     return RPCSupport.sendReply(res, { code: -32600, message: "Invalid request, not an object" });
 
-  if (typeof decoded.method != "string")
+  if (typeof decoded.method !== "string")
     return RPCSupport.sendReply(res, { code: -32600, message: "Invalid request, missing method" }, null, decoded.id);
   if (!Array.isArray(decoded.params))
     return RPCSupport.sendReply(res, { code: -32600, message: "Invalid request, missing params" }, null, decoded.id);
