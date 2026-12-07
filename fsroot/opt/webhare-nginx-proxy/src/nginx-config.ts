@@ -145,10 +145,16 @@ http {
     "~^text/html" html;
     default "";
   }
+  # The upstream's own Server-Timing, preceded by a comma, to append to ours. Empty if the upstream sent none
+  map $upstream_http_server_timing $upstream_servertiming_suffix
+  {
+    "" "";
+    default ',$upstream_http_server_timing';
+  }
   map "$upstream_content_type:$upstream_http_x_webhare_proxyoptions" $servertiming
   {
     # Look for word (\\b..\\b) 'addremoteip' option (X-WebHare-ProxyOptions) enabled on a HTML (text/html) file. If set, we'll add the remote address. Quoted so it doesn't get truncated at ipv6 :
-    ~^html:.*\\baddremoteip\\b 'remoteip;desc="$remote_addr",$upstream_http_server_timing';
+    ~^html:.*\\baddremoteip\\b 'remoteip;desc="$remote_addr"$upstream_servertiming_suffix';
     default '$upstream_http_server_timing';
   }
 `;
