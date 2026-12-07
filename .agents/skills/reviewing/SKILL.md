@@ -81,7 +81,6 @@ able to break or take over another.
   for PRs or scheduled runs. GHCR is different: every branch push publishes a branch image and a temporary
   `<slug>-<sha>` image there, and an external process cleans them up. Don't report those as leftovers.
 - Third-party actions that receive tokens should be pinned to a commit.
-- GitLab CI (`.gitlab-ci.yml`) and GitHub Actions should build, test and tag images the same way.
 
 ## Robustness
 
