@@ -181,6 +181,10 @@ jobs:
           IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
           GHCR_IMAGE: ${{ needs.build.outputs.ghcr_image }}
         run: |
+          if [ -z "$DOCKERHUB_REGISTRY_USER" ]; then
+            echo "::error title=Docker Hub user missing::DOCKERHUB_REGISTRY_PASSWORD is set but the DOCKERHUB_REGISTRY_USER Actions variable isn't. Add it to the repository's variables (managed by github-projects.yaml in the portal)"
+            exit 1
+          fi
           podman pull "$GHCR_IMAGE"
           echo "$DOCKERHUB_REGISTRY_PASSWORD" | podman login docker.io -u "$DOCKERHUB_REGISTRY_USER" --password-stdin
           podman tag "$GHCR_IMAGE" "docker.io/webhare/proxy:${IMAGE_TAG}"
