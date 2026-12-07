@@ -80,11 +80,11 @@ export function generateNginxConfig(override_client?: config.Client) {
   configFile += `
 user nginx;
 worker_processes auto;
-error_log ${config.currentConfig.data_storage_path}/log/error.log info;
-error_log ${config.currentConfig.data_storage_path}/log/emerg.log emerg;
-pid ${config.currentConfig.data_storage_path}/var/nginx.pid;
+error_log ${Tools.getDataPath("log/error.log")} info;
+error_log ${Tools.getDataPath("log/emerg.log")} emerg;
+pid ${Tools.getDataPath("var/nginx.pid")};
 
-include             ${config.currentConfig.data_storage_path}/etc/nginx-other/*.conf;
+include             ${Tools.getDataPath("etc/nginx-other/*.conf")};
 
 events {
   worker_connections 25000;
@@ -100,7 +100,7 @@ http {
                     '"$sent_http_content_type" $upstream_addr $ssl_protocol $ssl_cipher'
                     'rqt=$request_time uct=$upstream_connect_time uht=$upstream_header_time urt=$upstream_response_time';
 
-  access_log ${config.currentConfig.data_storage_path}/log/access.log main;
+  access_log ${Tools.getDataPath("log/access.log")} main;
   large_client_header_buffers 4 16k;
 
   sendfile            on;
@@ -110,7 +110,7 @@ http {
   types_hash_max_size 2048;
 
   include             ${process.env.WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/src/data/mime.types;
-  include             ${config.currentConfig.data_storage_path}/etc/nginx-http/*.conf;
+  include             ${Tools.getDataPath("etc/nginx-http/*.conf")};
   default_type        application/octet-stream;
 
   server_names_hash_bucket_size 256;
@@ -123,8 +123,8 @@ http {
   ssl_session_timeout 10m;
 
   #20 m = about 160.000 keys
-  proxy_cache_path ${config.currentConfig.data_storage_path}/cache/maincache levels=1:2 keys_zone=maincache:20m max_size=10g inactive=240m use_temp_path=off;
-  proxy_cache_path ${config.currentConfig.data_storage_path}/cache/authcache levels=1:2 keys_zone=authcache:10m max_size=1g  inactive=60m  use_temp_path=off;
+  proxy_cache_path ${Tools.getDataPath("cache/maincache")} levels=1:2 keys_zone=maincache:20m max_size=10g inactive=240m use_temp_path=off;
+  proxy_cache_path ${Tools.getDataPath("cache/authcache")} levels=1:2 keys_zone=authcache:10m max_size=1g  inactive=60m  use_temp_path=off;
 
   # Ensure Range support for file/image cache requests (they would return 200 on first hit was SendWebFile doesn't do Range)
   proxy_force_ranges on ;
@@ -206,7 +206,7 @@ http {
         proxy_pass http://127.0.0.1:5080/;
       }
 
-      include ${config.currentConfig.data_storage_path}/etc/nginx-adminserver/*.conf;
+      include ${Tools.getDataPath("etc/nginx-adminserver/*.conf")};
     }
 `;
   }
@@ -344,7 +344,7 @@ type ChildProcessOutput = {
 
 export async function testNginxConfig(configdata: string) {
   // Write the temporary config file
-  const testpath = Tools.ensureStorageDir() + "var/nginx.conf.test";
+  const testpath = Tools.ensureStorageDir("var") + "/nginx.conf.test";
   fs.writeFileSync(testpath, configdata);
 
   // Run the process, catch the return code and output
@@ -361,7 +361,7 @@ export async function testNginxConfig(configdata: string) {
 }
 
 export async function applyNginxConfig(configdata: string, saveconfig?: boolean) {
-  const finalpath = `${config.currentConfig.data_storage_path}/etc/nginx.conf`;
+  const finalpath = Tools.getDataPath("etc/nginx.conf");
   const testpath = finalpath + ".apply_tmp";
 
   const configsdir = Tools.ensureStorageDir("var/applied_configs");
@@ -377,7 +377,7 @@ export async function applyNginxConfig(configdata: string, saveconfig?: boolean)
   // Reload the configuration of nginx if its running
   let nginxpid;
   try {
-    nginxpid = fs.readFileSync(`${process.env.WEBHAREPROXY_DATAROOT}var/nginx.pid`);
+    nginxpid = fs.readFileSync(Tools.getDataPath("var/nginx.pid"));
   } catch (ignore) {
 
   }

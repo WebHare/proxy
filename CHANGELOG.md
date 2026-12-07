@@ -7,6 +7,7 @@
 - stunnel is no longer included in the image
 - Fix a trailing comma in the `Server-Timing` header when adding the remote IP to a response without upstream timings
 - Remove the `--resetconfig` option of `nginx-proxy.ts`
+- Remove the `--configfolder` option of `nginx-proxy.ts`: it always uses `WEBHAREPROXY_DATAROOT`
 
 ## 4.3.0
 - Disable HTTP/2 to work around CVE-2026-123007

@@ -6,10 +6,6 @@ import { intOption, run } from "@webhare/cli";
 
 run({
   options: {
-    configfolder: {
-      description: 'configfolder, defaults to ' + currentConfig.data_storage_path,
-      default: currentConfig.data_storage_path,
-    },
     "port": {
       description: 'port, defaults to ' + currentConfig.portnumber,
       default: currentConfig.portnumber,
@@ -32,9 +28,6 @@ run({
       currentConfig.localhostport = opts.localhostport;
     } else if (process.env.NGINXPROXY_LOCALHOSTPORT)
       currentConfig.localhostport = parseInt(process.env.NGINXPROXY_LOCALHOSTPORT);
-
-    if (opts.configfolder)
-      currentConfig.data_storage_path = opts.configfolder;
 
     if (opts.regenerate) {
       Server.regenerateConfiguration().then(function () { console.log("regenerated configuration"); }).catch(e => console.error(e));

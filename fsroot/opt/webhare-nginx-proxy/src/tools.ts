@@ -1,24 +1,14 @@
 "use strict";
 
 import { throwError } from "@webhare/std";
-import { currentConfig } from "./config.ts";
 import * as fs from "fs";
 import * as os from 'os';
 import { join } from "path";
 
-export function ensureDir(path: string) {
-  try {
-    // Throws if the dir does not exist
-    fs.lstatSync(path);
-  } catch (e) {
-    fs.mkdirSync(path);
-  }
-}
-
-export function ensureStorageDir(append?: string) {
-  ensureDir(currentConfig.data_storage_path);
-  const path = currentConfig.data_storage_path + "/" + (append || "");
-  ensureDir(path);
+/** Create a folder under the data root if it doesn't exist yet, and return its path */
+export function ensureStorageDir(subpath: string) {
+  const path = getDataPath(subpath);
+  fs.mkdirSync(path, { recursive: true });
   return path;
 }
 
