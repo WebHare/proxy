@@ -87,7 +87,7 @@ function handleRPCRequest(req: IncomingMessage, jsondata: string, res: ServerRes
     .then(result => RPCSupport.sendReply(res, null, result, decoded.id), error => RPCSupport.sendReply(res, { code: -32604, message: error.stack }));
 }
 
-export async function updateConfiguration() {
+async function updateConfiguration() {
   // Generate the config
   const configfile = NginxConfig.generateNginxConfig();
 

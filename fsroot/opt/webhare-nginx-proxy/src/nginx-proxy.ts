@@ -21,8 +21,7 @@ run({
     },
   },
   flags: {
-    //FIXME subcommands, not flags!
-    resetconfig: "generate empty configuration and exit",
+    //FIXME subcommand, not flag!
     regenerate: "regenerate configuration and exit",
   },
   async main({ opts }) {
@@ -37,9 +36,7 @@ run({
     if (opts.configfolder)
       currentConfig.data_storage_path = opts.configfolder;
 
-    if (opts.resetconfig) {
-      Server.updateConfiguration().then(function () { console.log("configuration reset"); }).catch(e => console.error(e));
-    } else if (opts.regenerate) {
+    if (opts.regenerate) {
       Server.regenerateConfiguration().then(function () { console.log("regenerated configuration"); }).catch(e => console.error(e));
     } else {
       console.log("Running on port " + currentConfig.portnumber);

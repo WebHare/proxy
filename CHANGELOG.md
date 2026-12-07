@@ -6,6 +6,7 @@
 - The admin interface was rebuilt without React and Material UI, and no longer loads fonts or images from other sites
 - stunnel is no longer included in the image
 - Fix a trailing comma in the `Server-Timing` header when adding the remote IP to a response without upstream timings
+- Remove the `--resetconfig` option of `nginx-proxy.ts`
 
 ## 4.3.0
 - Disable HTTP/2 to work around CVE-2026-123007
