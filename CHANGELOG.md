@@ -1,5 +1,13 @@
 # Changelog
-## Unreleased
+## 5.0.0
+- The image is now based on CentOS Stream 10 instead of AlmaLinux 10, and is built and tested with Podman instead of Docker
+- Images are built by GitHub Actions and published to `ghcr.io/webhare/proxy` and Docker Hub
+- The default branch was renamed from `master` to `main`: use the `:main` image tag instead of `:master`
+- The admin interface was rebuilt without React and Material UI, and no longer loads fonts or images from other sites
+- stunnel is no longer included in the image
+- Fix a trailing comma in the `Server-Timing` header when adding the remote IP to a response without upstream timings
+
+## 4.3.0
 - Disable HTTP/2 to work around CVE-2026-123007
 - Install nginx from nginx.org (F5) instead of the distribution's package
 - Re-enable HTTP/2
