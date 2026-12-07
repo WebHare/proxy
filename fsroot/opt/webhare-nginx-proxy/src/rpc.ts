@@ -188,7 +188,7 @@ export async function getGUIState(counter: number) {
 
 try {
   const base = Tools.getFSPath("/opt/container/etc");
-  currentversion = fs.readFileSync(base + "/proxy-branch").toString() + " " + fs.readFileSync(base + "/proxy-version").toString();
+  currentversion = fs.readFileSync(base + "/proxy-version", "utf8").trim();
 } catch (e) {
 }
 

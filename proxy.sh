@@ -59,11 +59,16 @@ fi
 
 if [ "$1" == "build" ]; then
 
+  # The version shown in the admin interface: the tag for tagged builds, otherwise the branch and commit.
+  # CI checks out a detached commit without tags, so prefer its variables over asking git
+  if [ -n "$CI_COMMIT_TAG" ]; then
+    PROXY_VERSION="$CI_COMMIT_TAG"
+  elif ! PROXY_VERSION="$(git describe --tags --exact-match 2>/dev/null)"; then
+    PROXY_VERSION="${CI_COMMIT_BRANCH:-$(git rev-parse --abbrev-ref HEAD)} $(git rev-parse --short HEAD)"
+  fi
   mkdir -p fsroot/opt/container/etc
-  git rev-parse HEAD > fsroot/opt/container/etc/proxy-version
-
-  # CI checkouts break the actual branch reported by git, so in that case we take it from the vars
-  echo "${CI_COMMIT_BRANCH:-$(git rev-parse --abbrev-ref HEAD)}" > fsroot/opt/container/etc/proxy-branch
+  echo "$PROXY_VERSION" > fsroot/opt/container/etc/proxy-version
+  rm -f fsroot/opt/container/etc/proxy-branch
 
   # WebHare/SV integration
 
