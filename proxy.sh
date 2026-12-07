@@ -51,8 +51,8 @@ if [ "$1" == "runlocal" ] || [ "$1" == "check" ]; then
   npm install --prefix "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/"
   npm run build:admin --prefix "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/"
   # Verify code first
-  if ! "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/node_modules/.bin/tsc" --project "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/src/tsconfig.json" ; then
-    echo "TypeScript compilation failed"
+  if ! npm run check --prefix "${WEBHAREPROXY_FSROOT}opt/webhare-nginx-proxy/" ; then
+    echo "Code check (TypeScript and ESLint) failed"
     exit 1
   fi
 fi

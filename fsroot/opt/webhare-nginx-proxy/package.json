@@ -15,22 +15,30 @@
     "url": "https://gitlab.webhare.com/webhare-opensource/proxy/-/issues"
   },
   "dependencies": {
+    "@eslint/js": "^9.39.5",
+    "@stylistic/eslint-plugin": "^6.1.0",
     "@tsconfig/recommended": "^1.0.3",
     "@types/node": "^26.6.11",
-    "@typescript-eslint/eslint-plugin": "^6.18.0",
     "@webhare/cli": "^0.509.0",
-    "@webhare/eslint-config": "^0.509.0",
+    "@webhare/eslint-config": "^0.600.0",
     "@webhare/std": "^0.600.0-alpha-20260714-223027",
     "@webhare/system-tools": "^0.600.0-alpha-20260714-223027",
     "esbuild": "^0.28.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-erasable-syntax-only": "^0.7.3",
+    "eslint-plugin-import": "^2.32.0",
+    "eslint-plugin-react": "^7.37.5",
+    "globals": "^17.15.0",
     "typescript": "^5.9.3",
+    "typescript-eslint": "^8.74.0",
     "yaml": "^2.9.1",
     "zod": "^4.4.3"
   },
   "scripts": {
     "build:admin": "node ./build-admin.mjs",
     "build:admin:production": "node ./build-admin.mjs --production",
-    "watch:admin": "node ./build-admin.mjs --watch"
+    "watch:admin": "node ./build-admin.mjs --watch",
+    "check": "tsc --project src/tsconfig.json && eslint --max-warnings 0 src"
   },
   "private": true,
   "homepage": "https://gitlab.com/webhare/proxy#readme"

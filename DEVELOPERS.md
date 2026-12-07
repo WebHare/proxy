@@ -36,7 +36,7 @@ npm run build:admin
 npm run watch:admin
 ```
 
-The watcher writes to the same assetpack directory. `npm run build:admin:production` creates a minified bundle. `./proxy.sh check` installs package dependencies, builds the admin UI, and type-checks the proxy sources. When running the development container with `./proxy.sh run`, its codewatch service watches the UI source and rebuilds the bundle.
+The watcher writes to the same assetpack directory. `npm run build:admin:production` creates a minified bundle. `./proxy.sh check` installs package dependencies, builds the admin UI, and checks the proxy sources with TypeScript and ESLint (`npm run check` in the package directory). When running the development container with `./proxy.sh run`, its codewatch service watches the UI source and rebuilds the bundle.
 
 ## fully manual running
 
