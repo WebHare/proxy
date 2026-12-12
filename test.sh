@@ -73,7 +73,46 @@ function store_static_backend()
 # so runtest.ts can check that the 401 and the credentials pass through the proxy
 MGMTPORT=$(podman exec "$CONTAINERNAME" sh -c 'echo "$WEBHAREPROXY_MGMT_HTTP"')
 printf 'hostname: static.example.com\nupstream: http://127.0.0.1:%s\n' "$MGMTPORT" | store_static_backend static
+if ! REGENERATE_OUTPUT="$(regenerate 2>&1)"; then
+  echo "$REGENERATE_OUTPUT"
+  echo "Regenerating with static backend static.example.com failed"
+  exit 1
+fi
+echo "$REGENERATE_OUTPUT"
+# test.sh doesn't set WEBHAREPROXY_LETSENCRYPTEMAIL, so the proxy mustn't contact Let's Encrypt
+if ! grep -q "Not requesting certificates for static.example.com: WEBHAREPROXY_LETSENCRYPTEMAIL is not set" <<< "$REGENERATE_OUTPUT"; then
+  echo "Expected --regenerate to skip the certificate request for static.example.com"
+  exit 1
+fi
+
+function static_certificate_subject()
+{
+  podman exec "$CONTAINERNAME" sh -c 'openssl s_client -connect 127.0.0.1:443 -servername static.example.com </dev/null 2>/dev/null | openssl x509 -noout -subject 2>/dev/null'
+}
+
+# Wait for the certificate of static.example.com to match a regular expression ('nginx -s reload' doesn't wait for it)
+function wait_static_certificate()
+{
+  local SUBJECT
+  for _ in {1..50}; do
+    SUBJECT="$(static_certificate_subject || true)"
+    if grep -qE "$1" <<< "$SUBJECT"; then
+      return 0
+    fi
+    sleep .1
+  done
+  echo "Certificate subject for static.example.com is '$SUBJECT', expected it to match '$1'"
+  return 1
+}
+
+# Without a Let's Encrypt certificate a static backend uses the self-signed default certificate, which has the
+# container's hostname
+DEFAULTCN="$(podman exec "$CONTAINERNAME" hostname -f)"
+wait_static_certificate "CN *= *$DEFAULTCN\$"
+# Once certbot has stored a certificate (faked here), the static backend uses it
+podman exec "$CONTAINERNAME" sh -c 'mkdir -p /etc/letsencrypt/live/static_static.example.com && cd /etc/letsencrypt/live/static_static.example.com && openssl req -x509 -newkey rsa:2048 -nodes -keyout privkey.pem -out fullchain.pem -days 1 -subj /CN=static.example.com 2>/dev/null'
 regenerate
+wait_static_certificate "CN *= *static.example.com\$"
 podman exec "$CONTAINERNAME" sh -c 'mkdir -p /data/var/acme-webroot/.well-known/acme-challenge && echo acme-test-token > /data/var/acme-webroot/.well-known/acme-challenge/test-token'
 
 # Invalid static backends must be refused (runtest.ts then checks that static.example.com still works)

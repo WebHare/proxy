@@ -5,6 +5,7 @@ import * as child_process from "child_process";
 import * as process from "process";
 
 import * as config from "./config.ts";
+import { acmeWebrootPath, getStaticBackendCertificate } from "./certificates.ts";
 import * as Tools from "./tools.ts";
 
 export const min_supported_version = 1;
@@ -16,9 +17,6 @@ function isSamePort(a: Port, b: Port) {
   // The booleans might be undefined
   return a.port === b.port && !a.ipv6 === !b.ipv6 && !a.ssl === !b.ssl;
 }
-
-/** The webroot for ACME (Let's Encrypt) challenges of static backends, under the data root */
-export const acmeWebrootPath = "var/acme-webroot";
 
 /** WebHare 4.30's default cipher list, used for the hosts the proxy serves itself */
 const defaultSSLCiphers = "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES128-SHA:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA";
@@ -108,8 +106,8 @@ type StaticBackendSettings = {
     HTTPS (the backend may use basic authentication, which mustn't go over plain HTTP) */
 function generateStaticBackendConfig(backend: config.StaticBackend, settings: StaticBackendSettings) {
   // Until we have a certificate for the hostname, use the self-signed default certificate so the configuration is valid
-  const cert_path = `${settings.ssl_config_dir}/ssl.crt`;
-  const key_path = `${settings.ssl_config_dir}/ssl.key`;
+  const { cert_path, key_path } = getStaticBackendCertificate(backend.hostname)
+    ?? { cert_path: `${settings.ssl_config_dir}/ssl.crt`, key_path: `${settings.ssl_config_dir}/ssl.key` };
 
   return `
   # Static backend ${backend.hostname}
@@ -461,11 +459,22 @@ type ChildProcessOutput = {
   stderr: string;
 };
 
+let testcounter = 0;
+
 /** Test a configuration with nginx -t. Throws if it's invalid */
 export async function testNginxConfig(configdata: string) {
-  // Write the temporary config file
-  const testpath = Tools.ensureStorageDir("var") + "/nginx.conf.test";
+  // Write the temporary config file. Its name is unique, as RPCs, the certificate task and a separate --regenerate may
+  // test a configuration at the same time
+  const testpath = `${Tools.ensureStorageDir("var")}/nginx.conf.test.${process.pid}.${++testcounter}`;
   fs.writeFileSync(testpath, configdata);
+  try {
+    await runNginxTest(testpath);
+  } finally {
+    fs.rmSync(testpath, { force: true });
+  }
+}
+
+async function runNginxTest(testpath: string) {
 
   // Run the process, catch the return code and output
   let process2!: child_process.ChildProcess;

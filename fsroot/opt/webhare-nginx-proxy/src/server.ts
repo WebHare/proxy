@@ -9,6 +9,7 @@ import * as RPCs from './rpc.ts';
 import * as Tools from "./tools.ts";
 import * as RPCSupport from "./rpcsupport.ts";
 import * as NginxConfig from "./nginx-config.ts";
+import { requestMissingCertificates } from "./certificates.ts";
 import { throwError } from "@webhare/std";
 
 function handleRequest(req: http.IncomingMessage, postdata: string, res: http.ServerResponse) {
@@ -87,9 +88,9 @@ function handleRPCRequest(req: IncomingMessage, jsondata: string, res: ServerRes
     .then(result => RPCSupport.sendReply(res, null, result, decoded.id), error => RPCSupport.sendReply(res, { code: -32604, message: error.stack }));
 }
 
-async function updateConfiguration() {
+async function updateConfiguration(options?: { strict?: boolean }) {
   // Generate the config
-  const configfile = NginxConfig.generateNginxConfig();
+  const configfile = NginxConfig.generateNginxConfig(undefined, options);
 
   // Test that generated config file
   await NginxConfig.testNginxConfig(configfile);
@@ -100,13 +101,32 @@ async function updateConfiguration() {
 
 export async function regenerateConfiguration() {
   await readSavedConfiguration();
-  // Strict: whoever changed a static backend should learn about problems with it
-  const configfile = NginxConfig.generateNginxConfig(undefined, { strict: true });
+  await updateConfiguration({ strict: true });
 
-  await NginxConfig.testNginxConfig(configfile);
+  // Request certificates for new static backends right away, so whoever regenerates sees whether that worked
+  if (await requestMissingCertificates()) {
+    // certbot may have taken minutes, in which WebHares may have registered through the configserver
+    await readSavedConfiguration();
+    await updateConfiguration({ strict: true });
+  }
+}
 
-  await NginxConfig.applyNginxConfig(configfile);
-  console.log("Nginx configuration updated");
+let certificateTaskRunning = false;
+
+/** Request the certificates for static backends that failed or were added without the configserver */
+async function runCertificateTask() {
+  if (certificateTaskRunning)
+    return;
+
+  certificateTaskRunning = true;
+  try {
+    if (await requestMissingCertificates())
+      await updateConfiguration();
+  } catch (e) {
+    console.error("[configserver] Requesting certificates failed:", e);
+  } finally {
+    certificateTaskRunning = false;
+  }
 }
 
 /// Starts the RPC server, starts handling incoming RPCs
@@ -157,4 +177,8 @@ export async function run() {
   await readSavedConfiguration();
   console.log("[configserver] startServer");
   await startServer();
+
+  // The first run waits a minute: at container startup nginx may not be running yet, so the probe would fail
+  setTimeout(() => void runCertificateTask(), 60 * 1000);
+  setInterval(() => void runCertificateTask(), 60 * 60 * 1000);
 }
