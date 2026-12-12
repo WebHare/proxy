@@ -121,20 +121,40 @@ export type StaticBackend = {
 /** The folder with the static backends, one *.yml file per backend */
 export const staticBackendsPath = "etc/static-backends";
 
+/** The static backend files: only *.yml, so temporary files (eg servermgmt's <name>.yml.tmp) and editor backups are
+    ignored. Sorted to keep the generated configuration stable */
+function listStaticBackendFiles() {
+  const backendsDir = getDataPath(staticBackendsPath);
+  if (!fs.existsSync(backendsDir))
+    return [];
+  return fs.readdirSync(backendsDir).filter(name => name.endsWith(".yml") && !name.startsWith(".")).sort().map(name => `${backendsDir}/${name}`);
+}
+
+/** The hostnames in all static backend files, also the files that are invalid or conflict and are left out of the
+    configuration. Returns null if a file is unreadable or has no hostname: we then don't know all hostnames in use */
+export function listStaticBackendHostnames(): string[] | null {
+  const hostnames: string[] = [];
+  for (const file of listStaticBackendFiles()) {
+    let parsed;
+    try {
+      parsed = YAML.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
+    if (!parsed || typeof parsed !== "object" || typeof parsed.hostname !== "string")
+      return null;
+    //Normalized, so a file whose only mistake is the case of its hostname still keeps that hostname's certificate
+    hostnames.push(parsed.hostname.trim().toLowerCase());
+  }
+  return hostnames;
+}
+
 /** Read the static backends from etc/static-backends/*.yml
     @param onError - Called for an invalid file or a hostname that another file already uses. That file is then skipped.
       Without onError, these throw */
 export function loadStaticBackends(onError?: (message: string) => void): StaticBackend[] {
-  const backendsDir = getDataPath(staticBackendsPath);
-  if (!fs.existsSync(backendsDir))
-    return [];
-
-  //Only *.yml, so temporary files (eg servermgmt's <name>.yml.tmp) and editor backups are ignored. Sorted to keep the
-  //generated configuration stable
-  const files = fs.readdirSync(backendsDir).filter(name => name.endsWith(".yml") && !name.startsWith(".")).sort();
   const backends: StaticBackend[] = [];
-  for (const name of files) {
-    const file = `${backendsDir}/${name}`;
+  for (const file of listStaticBackendFiles()) {
     let error;
     try {
       const parsed = StaticBackendFileFormat.safeParse(YAML.parse(fs.readFileSync(file, "utf8")));
