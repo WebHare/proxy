@@ -32,6 +32,18 @@ A WebHare that tries to register the hostname of a static backend is refused.
 - HTTPS forwards everything to the upstream with the `Host`, `X-Forwarded-For`, `X-Forwarded-Proto` and
   `X-Forwarded-Host` headers. Authentication, such as basic authentication, is left to the backend: the
   `Authorization` and `WWW-Authenticate` headers pass through unchanged
-- Until the proxy has a certificate for the hostname, HTTPS uses the proxy's self-signed default certificate
+- If `WEBHAREPROXY_LETSENCRYPTEMAIL` is set, the proxy requests a Let's Encrypt certificate for the hostname. Until it
+  has one, HTTPS uses the proxy's self-signed default certificate
 - URL tweaks in [tweaks.yml](tweaks.md) apply to static backends too
 - WebSockets are not forwarded, and the certificate of an `https:` upstream is not verified
+
+## Certificates
+
+`--regenerate` requests the certificates for new static backends right away and reports the result. The configserver
+retries the ones that failed every hour. Before asking Let's Encrypt, the proxy checks that `http://<hostname>/`
+reaches it, so a hostname whose DNS doesn't point to the proxy yet doesn't use up Let's Encrypt's limit of failed
+validations.
+
+The certificates are stored by certbot as `/etc/letsencrypt/live/static_<hostname>/` and renewed by the same cron job
+as the admin host's certificate. `WEBHAREPROXY_CERTBOT_OPTIONS` (eg `--staging`) is passed to certbot. Certificates
+of removed static backends are not deleted: remove them with `certbot delete --cert-name static_<hostname>`.
