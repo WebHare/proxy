@@ -58,6 +58,47 @@ if [ -z "$PROXYKEY" ]; then
   exit 1
 fi
 
+function regenerate()
+{
+  podman exec "$CONTAINERNAME" /opt/webhare-nginx-proxy/src/nginx-proxy.ts --regenerate
+}
+
+# Write a static backend file in the proxy, contents from stdin
+function store_static_backend()
+{
+  podman exec -i "$CONTAINERNAME" sh -c "mkdir -p /data/etc/static-backends && cat > /data/etc/static-backends/$1.yml"
+}
+
+# Static backend static.example.com forwards to the configserver's own localhost port: it requires basic authentication,
+# so runtest.ts can check that the 401 and the credentials pass through the proxy
+MGMTPORT=$(podman exec "$CONTAINERNAME" sh -c 'echo "$WEBHAREPROXY_MGMT_HTTP"')
+printf 'hostname: static.example.com\nupstream: http://127.0.0.1:%s\n' "$MGMTPORT" | store_static_backend static
+regenerate
+podman exec "$CONTAINERNAME" sh -c 'mkdir -p /data/var/acme-webroot/.well-known/acme-challenge && echo acme-test-token > /data/var/acme-webroot/.well-known/acme-challenge/test-token'
+
+# Invalid static backends must be refused (runtest.ts then checks that static.example.com still works)
+for BADBACKEND in \
+    'hostname: bad.example.com\nupstream: "http://127.0.0.1:1;evil"' \
+    'hostname: bad.example.com\nupstream: "http://a;b{c}"' \
+    'hostname: bad.example.com\nupstream: http://127.0.0.1:1/path' \
+    'hostname: bad.example.com\nupstream: http://localhost:1' \
+    'hostname: [bad' \
+    'hostname: "bad;example.com"\nupstream: http://127.0.0.1:1' \
+    'hostname: static.example.com\nupstream: http://127.0.0.1:1' \
+    'hostname: admin.example.com\nupstream: http://127.0.0.1:1' ; do
+  printf "$BADBACKEND\n" | store_static_backend bad
+  if regenerate; then
+    echo "Static backend was accepted but should have been refused: $BADBACKEND"
+    exit 1
+  fi
+done
+
+# An invalid or conflicting static backend file must not break the configserver for the WebHares: leave two in place
+# and restart the configserver, then runtest.ts registers a WebHare and checks that static.example.com still works
+printf 'hostname: bad.example.com\nupstream: http://127.0.0.1:1/path\n' | store_static_backend bad
+printf 'hostname: admin.example.com\nupstream: http://127.0.0.1:1\n' | store_static_backend bad-admin
+podman exec "$CONTAINERNAME" sv restart configserver
+
 # Create a Node.js container to run the test script
 if ! podman create -w /tests --network "$CONTAINERNAME" --name "$CONTAINERNAME-testscript" \
     -e PROXYIP="$PROXYIP" \
@@ -84,4 +125,32 @@ if [ "$EXITCODE" != "0" ]; then
   exit 1
 fi
 podman logs "$CONTAINERNAME-testscript"
+
+# Removing a static backend's file removes its hostname from the configuration
+function static_status()
+{
+  podman exec "$CONTAINERNAME" curl -s -o /dev/null -w '%{http_code}' -H 'Host: static.example.com' http://127.0.0.1/
+}
+if [ "$(static_status)" != "301" ]; then
+  echo "Expected static.example.com to redirect to HTTPS before removing it"
+  exit 1
+fi
+podman exec "$CONTAINERNAME" rm /data/etc/static-backends/bad.yml /data/etc/static-backends/bad-admin.yml
+
+# A static backend for a hostname that a WebHare (test1 from runtest.ts) already registered is refused, and the WebHare
+# keeps the hostname
+printf 'hostname: test2.example.com\nupstream: http://127.0.0.1:1\n' | store_static_backend conflict
+if regenerate; then
+  echo "Static backend test2.example.com was accepted but WebHare test1 already registered it"
+  exit 1
+fi
+podman exec "$CONTAINERNAME" rm /data/etc/static-backends/conflict.yml
+
+podman exec "$CONTAINERNAME" rm /data/etc/static-backends/static.yml
+regenerate
+if [ "$(static_status)" != "404" ]; then
+  echo "Expected static.example.com to be gone after removing its file"
+  exit 1
+fi
+
 echo "** all tests succeeded"

@@ -17,6 +17,9 @@ function isSamePort(a: Port, b: Port) {
   return a.port === b.port && !a.ipv6 === !b.ipv6 && !a.ssl === !b.ssl;
 }
 
+/** The webroot for ACME (Let's Encrypt) challenges of static backends, under the data root */
+export const acmeWebrootPath = "var/acme-webroot";
+
 /** WebHare 4.30's default cipher list, used for the hosts the proxy serves itself */
 const defaultSSLCiphers = "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES128-SHA:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA";
 
@@ -93,7 +96,95 @@ function generateLocationConfig(client: config.Client, host: config.ClientHost, 
 }
 
 
-export function generateNginxConfig(override_client?: config.Client) {
+type StaticBackendSettings = {
+  listen: ListenSettings;
+  serverprolog: string;
+  ssl_config_dir: string;
+  acme_webroot: string;
+  tweaks: config.ConfigTweaks;
+};
+
+/** The server blocks for a static backend (etc/static-backends/*.yml): plain HTTP only answers ACME challenges and redirects to
+    HTTPS (the backend may use basic authentication, which mustn't go over plain HTTP) */
+function generateStaticBackendConfig(backend: config.StaticBackend, settings: StaticBackendSettings) {
+  // Until we have a certificate for the hostname, use the self-signed default certificate so the configuration is valid
+  const cert_path = `${settings.ssl_config_dir}/ssl.crt`;
+  const key_path = `${settings.ssl_config_dir}/ssl.key`;
+
+  return `
+  # Static backend ${backend.hostname}
+  server {
+${settings.serverprolog}${listenDirectives(settings.listen, false, "    ")}    server_name ${backend.hostname};
+
+    location ^~ /.well-known/acme-challenge/ {
+      root ${settings.acme_webroot};
+    }
+    location / {
+      return 301 https://${backend.hostname}$request_uri;
+    }
+  }
+
+  server {
+${settings.serverprolog}${listenDirectives(settings.listen, true, "    ")}    server_name ${backend.hostname};
+    ssl_certificate ${cert_path};
+    ssl_certificate_key ${key_path};
+    ssl_ciphers ${defaultSSLCiphers};
+
+    proxy_http_version    1.1;
+    proxy_read_timeout    600s;
+    client_max_body_size  100m;
+
+    location / {
+      proxy_pass            ${backend.upstream};
+      proxy_set_header      Host $host;
+      proxy_set_header      X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header      X-Forwarded-Proto $scheme;
+      proxy_set_header      X-Forwarded-Host $host;
+${backend.upstream.startsWith("https:") ? "      proxy_ssl_server_name on;\n" : ""}    }
+${generateTweakLocations({ urls: settings.tweaks.server?.[backend.hostname]?.urls ?? [] })}  }
+`;
+}
+
+/** Whether a WebHare's current registration (not the one it's sending now) has a server name */
+function hadServerName(clientid: string, servername: string) {
+  const current = config.currentConfig.clients.find(client => client.id === clientid);
+  return Boolean(current?.hosts.some(host => host.servernames.some(name => name.toLowerCase() === servername)));
+}
+
+/** Check static backends against the admin hostname and the hostnames registered by WebHares. nginx would only warn
+    about a duplicate server_name and use the first server block, so one of them would silently stop working.
+    A WebHare that's registering now (override_client) is refused if it newly claims the hostname of a static backend.
+    Other conflicts throw if strict, otherwise the static backend is left out: a WebHare that already had the hostname
+    keeps it
+    @returns The static backends without conflicts */
+function checkStaticBackendConflicts(staticBackends: config.StaticBackend[], clients: config.Client[], adminhostname: string | undefined, override_client: config.Client | undefined, strict: boolean) {
+  return staticBackends.filter(backend => {
+    let conflict = '';
+    if (adminhostname && backend.hostname === adminhostname.toLowerCase())
+      conflict = `Static backend '${backend.hostname}' (${backend.file}) is the admin hostname of this proxy`;
+
+    for (const client of clients)
+      if (client.hosts.some(host => host.servernames.some(name => name.toLowerCase() === backend.hostname))) {
+        conflict = `Hostname '${backend.hostname}' is a static backend of this proxy (${backend.file}) and can't also be registered by WebHare '${client.id}'`;
+        if (client === override_client && !hadServerName(client.id, backend.hostname))
+          throw new Error(conflict);
+      }
+
+    if (!conflict)
+      return true;
+    if (strict)
+      throw new Error(conflict);
+    console.error(`[configserver] Leaving out static backend: ${conflict}`);
+    return false;
+  });
+}
+
+/** Generate the nginx configuration
+    @param override_client - A WebHare that's registering: use this configuration for it
+    @param options.strict - Throw for invalid or conflicting static backends instead of leaving them out. Used by
+      --regenerate: whoever changed a static backend learns about the problem. The configserver itself must keep working
+      for the WebHares despite a bad static backend file */
+export function generateNginxConfig(override_client?: config.Client, options?: { strict?: boolean }) {
   const tweaks = config.loadTweaks();
   let configFile = "";
 
@@ -236,6 +327,11 @@ ${listenDirectives(listen, false, "      ")}${listenDirectives(listen, true, "  
       clients.push(override_client);
   }
 
+  const strict = options?.strict ?? false;
+  const staticBackends = checkStaticBackendConflicts(
+    config.loadStaticBackends(strict ? undefined : error => console.error(`[configserver] Leaving out static backend: ${error}`)),
+    clients, adminhostname, override_client, strict);
+
   clients.forEach(client => {
     if (client.version < min_supported_version || client.version > max_supported_version) {
       throw new Error("This Nginx installation does not support request format " + client.version + ", allowed are " + min_supported_version + "-" + max_supported_version);
@@ -326,6 +422,16 @@ ${listenDirectives(listen, false, "      ")}${listenDirectives(listen, true, "  
         "  }\n\n";
     });
   });
+
+  const staticBackendSettings: StaticBackendSettings = {
+    listen,
+    serverprolog,
+    ssl_config_dir,
+    acme_webroot: Tools.ensureStorageDir(acmeWebrootPath),
+    tweaks
+  };
+  for (const backend of staticBackends)
+    configFile += generateStaticBackendConfig(backend, staticBackendSettings);
 
   configFile += "  server { \n" + serverprolog;
 
