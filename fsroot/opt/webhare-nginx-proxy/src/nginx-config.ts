@@ -17,6 +17,36 @@ function isSamePort(a: Port, b: Port) {
   return a.port === b.port && !a.ipv6 === !b.ipv6 && !a.ssl === !b.ssl;
 }
 
+/** WebHare 4.30's default cipher list, used for the hosts the proxy serves itself */
+const defaultSSLCiphers = "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES128-SHA:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA";
+
+/** Where nginx listens for the hosts the proxy serves itself (the admin host) */
+type ListenSettings = {
+  ip4bindto: string;
+  port_insecure: number;
+  port_secure: number;
+};
+
+/** The IPv6 and IPv4 listen directives for a port */
+function listenDirectives(listen: ListenSettings, ssl: boolean, indent: string) {
+  const port = ssl ? listen.port_secure : listen.port_insecure;
+  const suffix = ssl ? " ssl" : "";
+  return `${indent}listen [::]:${port}${suffix};\n${indent}listen ${listen.ip4bindto}${port}${suffix};\n`;
+}
+
+/** Locations that block URLs, from the tweaks in tweaks.yml */
+function generateTweakLocations(hostTweaks: config.HostTweaks) {
+  let result = "";
+  for (const url of hostTweaks?.urls || []) {
+    result += `    # Host tweak for URL ${url.regexp}
+    location ~* ${url.regexp} {
+      return ${url.blockWithStatus};
+    }
+`;
+  }
+  return result;
+}
+
 function generateLocationConfig(client: config.Client, host: config.ClientHost, upstreamurl: string, hostTweaks: config.HostTweaks) {
   // client_max_body_size: html5 uploads only require 10m, but module pushes need more. we'll settle for this for webdav too then
   let result = `
@@ -44,13 +74,7 @@ function generateLocationConfig(client: config.Client, host: config.ClientHost, 
     }
 `;
 
-  for (const url of hostTweaks?.urls || []) {
-    result += `    # Host tweak for URL ${url.regexp}
-    location ~* ${url.regexp} {
-      return ${url.blockWithStatus};
-    }
-`;
-  }
+  result += generateTweakLocations(hostTweaks);
 
   result += `    # Standard config: forward websockets
     location ~* \\.whsock$
@@ -162,6 +186,7 @@ http {
 
   const port_insecure = parseInt(process.env["WEBHAREPROXY_INSECUREPORT"] || "0") || 80;
   const port_secure = parseInt(process.env["WEBHAREPROXY_SECUREPORT"] || "0") || 443;
+  const listen: ListenSettings = { ip4bindto, port_insecure, port_secure };
 
   const ssl_config_dir = Tools.ensureStorageDir("etc/ssl_config");
   const serverprolog = "    server_tokens off;\n    http2 on;\n";
@@ -178,16 +203,12 @@ http {
     configFile += `
     server {
       ${serverprolog}
-      listen [::]:${port_insecure};
-      listen ${ip4bindto}${port_insecure};
-      listen [::]:${port_secure} ssl;
-      listen ${ip4bindto}${port_secure} ssl;
-      server_name ${adminhostname};
+${listenDirectives(listen, false, "      ")}${listenDirectives(listen, true, "      ")}      server_name ${adminhostname};
       ssl_certificate ${certpath};
       ssl_certificate_key ${keypath};
 
       #WebHare 4.30 default cipher list:
-      ssl_ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES128-SHA:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA;
+      ssl_ciphers ${defaultSSLCiphers};
 
       proxy_http_version    1.1;
       #  proxy_request_buffering off;
