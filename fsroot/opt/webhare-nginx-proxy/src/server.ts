@@ -100,7 +100,8 @@ async function updateConfiguration() {
 
 export async function regenerateConfiguration() {
   await readSavedConfiguration();
-  const configfile = NginxConfig.generateNginxConfig();
+  // Strict: whoever changed a static backend should learn about problems with it
+  const configfile = NginxConfig.generateNginxConfig(undefined, { strict: true });
 
   await NginxConfig.testNginxConfig(configfile);
 

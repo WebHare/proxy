@@ -43,7 +43,7 @@ function requestListener(req: http.IncomingMessage, res: http.ServerResponse) {
   }
 }
 
-function request(url: string, options: { headers?: http.OutgoingHttpHeaders; method?: string; body?: string } = {}) {
+function request(url: string, options: { headers?: http.OutgoingHttpHeaders; method?: string; body?: string; servername?: string } = {}) {
   return new Promise<{ statusCode: number | undefined; headers: http.IncomingHttpHeaders; body: string }>((resolve, reject) => {
     const parsedUrl = new URL(url);
     const onResponse = (response: http.IncomingMessage) => {
@@ -242,6 +242,61 @@ async function test() {
   const expect_servertiming = `remoteip;desc="${config.EXPECTSEENCONNECTIP || config.CONNECTIP}"`;
   if (response.headers["server-timing"] != expect_servertiming)
     throw new Error(`Server-timing returned header is not as expected, expect ${JSON.stringify(expect_servertiming)}, got ${JSON.stringify(response.headers["server-timing"])}`);
+
+  await testStaticBackend();
+}
+
+/* test.sh configured static.example.com, forwarding to the configserver's localhost port which requires basic
+   authentication */
+async function testStaticBackend() {
+  const statichost = 'static.example.com';
+  const authorization = 'Basic ' + Buffer.from(`webhare:${config.PROXYKEY}`).toString('base64');
+
+  // Plain HTTP only answers ACME challenges and redirects everything else to HTTPS
+  let response = await request(`http://${config.PROXYIP}:${config.PORT_80}/.well-known/acme-challenge/test-token`, { headers: { host: statichost } });
+  if (response.statusCode !== 200 || response.body !== "acme-test-token\n")
+    throw new Error(`Expected the ACME challenge file for ${statichost}, got ${response.statusCode} ${JSON.stringify(response.body)}`);
+
+  response = await request(`http://${config.PROXYIP}:${config.PORT_80}/some/path?x=1`, { headers: { host: statichost, authorization } });
+  if (response.statusCode !== 301 || response.headers.location !== `https://${statichost}/some/path?x=1`)
+    throw new Error(`Expected a redirect to HTTPS for ${statichost}, got ${response.statusCode} ${response.headers.location}`);
+
+  // HTTPS forwards to the backend, which does its own basic authentication
+  response = await request(`https://${config.PROXYIP}:${config.PORT_443}/`, { headers: { host: statichost }, servername: statichost });
+  if (response.statusCode !== 401 || response.headers['www-authenticate'] !== 'Basic realm="WebHare Proxy"')
+    throw new Error(`Expected the backend's 401 for ${statichost}, got ${response.statusCode} ${response.headers['www-authenticate']}`);
+
+  response = await request(`https://${config.PROXYIP}:${config.PORT_443}/`, { headers: { host: statichost, authorization }, servername: statichost });
+  if (response.statusCode !== 200)
+    throw new Error(`Expected the credentials to pass through to the backend of ${statichost}, got ${response.statusCode}`);
+
+  // A WebHare can't register the hostname of a static backend
+  response = await request(`http://${config.PROXYIP}:${config.PORT_80}/admin/rpc`, {
+    headers: { host: 'admin.example.com', "content-type": 'application/json', authorization },
+    method: 'POST',
+    body: JSON.stringify({
+      method: "registerProxyClient",
+      params: [
+        {
+          id: 'test-static-conflict',
+          version: 1,
+          verificationurl: `http://${config.CONNECTIP}:${config.CONNECTPORT}/verify/ok`,
+          reverseaddress: `http://${config.CONNECTIP}:${config.CONNECTPORT}`,
+          certificates: [],
+          proxyid: 16,
+          hosts: [{ ports: [{ port: 80 }], servernames: [statichost] }]
+        }
+      ]
+    })
+  });
+  if (response.statusCode !== 500 || !response.body.includes("is a static backend of this proxy"))
+    throw new Error(`Expected registering ${statichost} by a WebHare to be refused, got ${response.statusCode} ${response.body}`);
+
+  response = await request(`https://${config.PROXYIP}:${config.PORT_443}/`, { headers: { host: statichost }, servername: statichost });
+  if (response.statusCode !== 401)
+    throw new Error(`Expected ${statichost} to still go to its backend after the refused registration, got ${response.statusCode}`);
+
+  console.log(`static backend ok`);
 }
 
 console.log(config);
