@@ -9,7 +9,7 @@ import * as RPCs from './rpc.ts';
 import * as Tools from "./tools.ts";
 import * as RPCSupport from "./rpcsupport.ts";
 import * as NginxConfig from "./nginx-config.ts";
-import { requestMissingCertificates } from "./certificates.ts";
+import { deleteCertificates, findUnusedCertificates, requestMissingCertificates } from "./certificates.ts";
 import { throwError } from "@webhare/std";
 
 function handleRequest(req: http.IncomingMessage, postdata: string, res: http.ServerResponse) {
@@ -104,26 +104,39 @@ export async function regenerateConfiguration() {
   await updateConfiguration({ strict: true });
 
   // Request certificates for new static backends right away, so whoever regenerates sees whether that worked
-  if (await requestMissingCertificates()) {
-    // certbot may have taken minutes, in which WebHares may have registered through the configserver
+  const obtained = await requestMissingCertificates();
+
+  const unused = findUnusedCertificates();
+  if (obtained || unused.length) {
+    /* Use the new certificates, and make sure the applied configuration was generated after findUnusedCertificates, so
+       it doesn't refer to the certificates we're about to delete. certbot may have taken minutes, in which WebHares may
+       have registered through the configserver, so reread their configuration */
     await readSavedConfiguration();
     await updateConfiguration({ strict: true });
   }
+  await deleteCertificates(unused);
 }
 
 let certificateTaskRunning = false;
 
-/** Request the certificates for static backends that failed or were added without the configserver */
+/** Request the certificates for static backends that failed or were added without the configserver, and delete the
+    certificates of removed static backends */
 async function runCertificateTask() {
   if (certificateTaskRunning)
     return;
 
   certificateTaskRunning = true;
   try {
-    if (await requestMissingCertificates())
+    const obtained = await requestMissingCertificates();
+
+    /* A static backend file may have been removed without --regenerate, so the applied configuration may still refer to
+       its certificate. Update the configuration before deleting the certificate, or the next reload would fail */
+    const unused = findUnusedCertificates();
+    if (obtained || unused.length)
       await updateConfiguration();
+    await deleteCertificates(unused);
   } catch (e) {
-    console.error("[configserver] Requesting certificates failed:", e);
+    console.error("[configserver] Updating certificates failed:", e);
   } finally {
     certificateTaskRunning = false;
   }

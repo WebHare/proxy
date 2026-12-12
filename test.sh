@@ -109,8 +109,36 @@ function wait_static_certificate()
 # container's hostname
 DEFAULTCN="$(podman exec "$CONTAINERNAME" hostname -f)"
 wait_static_certificate "CN *= *$DEFAULTCN\$"
+# Store a self-signed certificate for a hostname the way certbot stores a certificate for a static backend: the files in
+# archive/, the symlinks in live/ and the renewal configuration. certbot accepts it, eg for 'certbot delete'
+function store_fake_certificate()
+{
+  podman exec -i "$CONTAINERNAME" bash -s "$1" <<'SCRIPT'
+set -e
+NAME="static_$1"
+mkdir -p "/etc/letsencrypt/archive/$NAME" "/etc/letsencrypt/live/$NAME" /etc/letsencrypt/renewal
+cd "/etc/letsencrypt/archive/$NAME"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout privkey1.pem -out cert1.pem -days 1 -subj "/CN=$1" 2>/dev/null
+cp cert1.pem chain1.pem
+cat cert1.pem chain1.pem > fullchain1.pem
+for FILE in cert privkey chain fullchain; do
+  ln -s "../../archive/$NAME/${FILE}1.pem" "/etc/letsencrypt/live/$NAME/$FILE.pem"
+done
+printf 'archive_dir = /etc/letsencrypt/archive/%s\n' "$NAME" > "/etc/letsencrypt/renewal/$NAME.conf"
+for FILE in cert privkey chain fullchain; do
+  printf '%s = /etc/letsencrypt/live/%s/%s.pem\n' "$FILE" "$NAME" "$FILE" >> "/etc/letsencrypt/renewal/$NAME.conf"
+done
+printf '\n[renewalparams]\nauthenticator = webroot\n' >> "/etc/letsencrypt/renewal/$NAME.conf"
+SCRIPT
+}
+
+function has_certificate()
+{
+  podman exec "$CONTAINERNAME" test -f "/etc/letsencrypt/renewal/static_$1.conf"
+}
+
 # Once certbot has stored a certificate (faked here), the static backend uses it
-podman exec "$CONTAINERNAME" sh -c 'mkdir -p /etc/letsencrypt/live/static_static.example.com && cd /etc/letsencrypt/live/static_static.example.com && openssl req -x509 -newkey rsa:2048 -nodes -keyout privkey.pem -out fullchain.pem -days 1 -subj /CN=static.example.com 2>/dev/null'
+store_fake_certificate static.example.com
 regenerate
 wait_static_certificate "CN *= *static.example.com\$"
 podman exec "$CONTAINERNAME" sh -c 'mkdir -p /data/var/acme-webroot/.well-known/acme-challenge && echo acme-test-token > /data/var/acme-webroot/.well-known/acme-challenge/test-token'
@@ -185,10 +213,42 @@ if regenerate; then
 fi
 podman exec "$CONTAINERNAME" rm /data/etc/static-backends/conflict.yml
 
+# The certificate of a removed static backend is deleted, so renewal doesn't keep failing for it. But only if all static
+# backend files are readable, and a file that's invalid or left out still keeps the certificate of its hostname
+store_fake_certificate orphan.example.com
+# Print the certificates findUnusedCertificates would delete, comma separated. Fails if it can't run
+function unused_certificates()
+{
+  local OUTPUT
+  OUTPUT="$(podman exec "$CONTAINERNAME" node --no-warnings -e 'import("/opt/webhare-nginx-proxy/src/certificates.ts").then(m => console.log("UNUSED=" + m.findUnusedCertificates().join(",")))')"
+  grep '^UNUSED=' <<< "$OUTPUT" | cut -d= -f2-
+}
+for KEEPBACKEND in \
+    'hostname: orphan.example.com\nupstream: http://127.0.0.1:1/invalid-path' \
+    'hostname: Orphan.example.com\nupstream: http://127.0.0.1:1' \
+    'hostname: [unreadable' ; do
+  printf "$KEEPBACKEND\n" | store_static_backend orphan
+  UNUSED="$(unused_certificates)"
+  if [ -n "$UNUSED" ]; then
+    echo "Expected no unused certificates with this static backend file, got '$UNUSED': $KEEPBACKEND"
+    exit 1
+  fi
+done
+podman exec "$CONTAINERNAME" rm /data/etc/static-backends/orphan.yml
+UNUSED="$(unused_certificates)"
+if [ "$UNUSED" != "static_orphan.example.com" ]; then
+  echo "Expected the certificate of orphan.example.com to be unused, got '$UNUSED'"
+  exit 1
+fi
+
 podman exec "$CONTAINERNAME" rm /data/etc/static-backends/static.yml
 regenerate
 if [ "$(static_status)" != "404" ]; then
   echo "Expected static.example.com to be gone after removing its file"
+  exit 1
+fi
+if has_certificate static.example.com || has_certificate orphan.example.com; then
+  echo "Expected --regenerate to delete the certificates of static.example.com and orphan.example.com"
   exit 1
 fi
 

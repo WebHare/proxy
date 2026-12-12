@@ -45,5 +45,9 @@ reaches it, so a hostname whose DNS doesn't point to the proxy yet doesn't use u
 validations.
 
 The certificates are stored by certbot as `/etc/letsencrypt/live/static_<hostname>/` and renewed by the same cron job
-as the admin host's certificate. `WEBHAREPROXY_CERTBOT_OPTIONS` (eg `--staging`) is passed to certbot. Certificates
-of removed static backends are not deleted: remove them with `certbot delete --cert-name static_<hostname>`.
+as the admin host's certificate. `WEBHAREPROXY_CERTBOT_OPTIONS` (eg `--staging`) is passed to certbot.
+
+When a static backend's file is removed, `--regenerate` (or else the configserver within an hour) deletes its
+certificate with `certbot delete`, so renewal doesn't keep failing for it. It only deletes `static_*` certificates, and
+not while any static backend file is unreadable. A file that's invalid or conflicts with a WebHare keeps the certificate
+for its hostname.

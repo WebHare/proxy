@@ -3,7 +3,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import { promisify } from "util";
 
-import { loadStaticBackends } from "./config.ts";
+import { listStaticBackendHostnames, loadStaticBackends } from "./config.ts";
 import * as Tools from "./tools.ts";
 
 const execFile = promisify(child_process.execFile);
@@ -12,12 +12,15 @@ const execFile = promisify(child_process.execFile);
 export const acmeWebrootPath = "var/acme-webroot";
 
 const letsEncryptLiveDir = "/etc/letsencrypt/live";
+const letsEncryptRenewalDir = "/etc/letsencrypt/renewal";
 
-/** The certbot certificate name for a static backend. The prefix keeps them apart from the admin host's certificate,
-    which is named after its hostname. It contains an underscore, which hostnames can't, so an admin hostname can never
-    look like a static backend's certificate */
+/** The certbot certificate name for a static backend. The prefix tells findUnusedCertificates which certificates are
+    ours. It contains an underscore, which hostnames can't: the admin host's certificate is named after its hostname,
+    and with eg 'static-' an admin hostname 'static-proxy.example.com' would look like a static backend's certificate */
+const staticCertificatePrefix = "static_";
+
 function getStaticCertificateName(hostname: string) {
-  return `static_${hostname}`;
+  return `${staticCertificatePrefix}${hostname}`;
 }
 
 /** The Let's Encrypt certificate of a static backend, or null if we don't have one (yet) */
@@ -95,4 +98,44 @@ export async function requestMissingCertificates(): Promise<boolean> {
     }
   }
   return obtained;
+}
+
+/** The certbot certificate names of static backends that no longer have a file in etc/static-backends. Returns nothing
+    if a static backend file is unreadable: we then can't tell which hostnames are still in use. Invalid or conflicting
+    files do count, so a mistake in a file doesn't cost its backend the certificate */
+export function findUnusedCertificates(): string[] {
+  if (!fs.existsSync(letsEncryptRenewalDir))
+    return [];
+
+  //certbot keeps a renewal configuration per certificate, which 'letsencrypt renew' goes through
+  const certnames = fs.readdirSync(letsEncryptRenewalDir)
+    .filter(name => name.startsWith(staticCertificatePrefix) && name.endsWith(".conf"))
+    .map(name => name.slice(0, -".conf".length));
+  if (!certnames.length)
+    return [];
+
+  const hostnames = listStaticBackendHostnames();
+  if (!hostnames) {
+    console.log("[certificates] Not deleting certificates of removed static backends: a static backend file is unreadable");
+    return [];
+  }
+  return certnames.filter(certname => !hostnames.includes(certname.slice(staticCertificatePrefix.length)));
+}
+
+/** Delete certificates that findUnusedCertificates returned, so 'letsencrypt renew' stops trying to renew them. Call it
+    after applying a configuration generated after findUnusedCertificates, so nginx no longer refers to them (or the
+    next reload fails). Only deletes certificates that are still unused, in case a backend was added back meanwhile */
+export async function deleteCertificates(certnames: string[]) {
+  if (!certnames.length)
+    return;
+
+  const stillUnused = findUnusedCertificates();
+  for (const certname of certnames.filter(name => stillUnused.includes(name))) {
+    try {
+      await execFile("certbot", ["delete", "--non-interactive", "--cert-name", certname], { timeout: 60 * 1000 });
+      console.log(`[certificates] Deleted certificate ${certname}, its static backend was removed`);
+    } catch (e) {
+      console.error(`[certificates] Deleting certificate ${certname} failed:`, e instanceof Error ? e.message : e);
+    }
+  }
 }
