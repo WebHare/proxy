@@ -5,6 +5,7 @@ import * as child_process from "child_process";
 import * as process from "process";
 
 import * as config from "./config.ts";
+import { acmeWebrootPath, getStaticBackendCertificate } from "./certificates.ts";
 import * as Tools from "./tools.ts";
 
 export const min_supported_version = 1;
@@ -15,6 +16,36 @@ type Port = config.ClientHost["ports"][number];
 function isSamePort(a: Port, b: Port) {
   // The booleans might be undefined
   return a.port === b.port && !a.ipv6 === !b.ipv6 && !a.ssl === !b.ssl;
+}
+
+/** WebHare 4.30's default cipher list, used for the hosts the proxy serves itself */
+const defaultSSLCiphers = "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES128-SHA:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA";
+
+/** Where nginx listens for the hosts the proxy serves itself (the admin host) */
+type ListenSettings = {
+  ip4bindto: string;
+  port_insecure: number;
+  port_secure: number;
+};
+
+/** The IPv6 and IPv4 listen directives for a port */
+function listenDirectives(listen: ListenSettings, ssl: boolean, indent: string) {
+  const port = ssl ? listen.port_secure : listen.port_insecure;
+  const suffix = ssl ? " ssl" : "";
+  return `${indent}listen [::]:${port}${suffix};\n${indent}listen ${listen.ip4bindto}${port}${suffix};\n`;
+}
+
+/** Locations that block URLs, from the tweaks in tweaks.yml */
+function generateTweakLocations(hostTweaks: config.HostTweaks) {
+  let result = "";
+  for (const url of hostTweaks?.urls || []) {
+    result += `    # Host tweak for URL ${url.regexp}
+    location ~* ${url.regexp} {
+      return ${url.blockWithStatus};
+    }
+`;
+  }
+  return result;
 }
 
 function generateLocationConfig(client: config.Client, host: config.ClientHost, upstreamurl: string, hostTweaks: config.HostTweaks) {
@@ -44,13 +75,7 @@ function generateLocationConfig(client: config.Client, host: config.ClientHost, 
     }
 `;
 
-  for (const url of hostTweaks?.urls || []) {
-    result += `    # Host tweak for URL ${url.regexp}
-    location ~* ${url.regexp} {
-      return ${url.blockWithStatus};
-    }
-`;
-  }
+  result += generateTweakLocations(hostTweaks);
 
   result += `    # Standard config: forward websockets
     location ~* \\.whsock$
@@ -69,7 +94,95 @@ function generateLocationConfig(client: config.Client, host: config.ClientHost, 
 }
 
 
-export function generateNginxConfig(override_client?: config.Client) {
+type StaticBackendSettings = {
+  listen: ListenSettings;
+  serverprolog: string;
+  ssl_config_dir: string;
+  acme_webroot: string;
+  tweaks: config.ConfigTweaks;
+};
+
+/** The server blocks for a static backend (etc/static-backends/*.yml): plain HTTP only answers ACME challenges and redirects to
+    HTTPS (the backend may use basic authentication, which mustn't go over plain HTTP) */
+function generateStaticBackendConfig(backend: config.StaticBackend, settings: StaticBackendSettings) {
+  // Until we have a certificate for the hostname, use the self-signed default certificate so the configuration is valid
+  const { cert_path, key_path } = getStaticBackendCertificate(backend.hostname)
+    ?? { cert_path: `${settings.ssl_config_dir}/ssl.crt`, key_path: `${settings.ssl_config_dir}/ssl.key` };
+
+  return `
+  # Static backend ${backend.hostname}
+  server {
+${settings.serverprolog}${listenDirectives(settings.listen, false, "    ")}    server_name ${backend.hostname};
+
+    location ^~ /.well-known/acme-challenge/ {
+      root ${settings.acme_webroot};
+    }
+    location / {
+      return 301 https://${backend.hostname}$request_uri;
+    }
+  }
+
+  server {
+${settings.serverprolog}${listenDirectives(settings.listen, true, "    ")}    server_name ${backend.hostname};
+    ssl_certificate ${cert_path};
+    ssl_certificate_key ${key_path};
+    ssl_ciphers ${defaultSSLCiphers};
+
+    proxy_http_version    1.1;
+    proxy_read_timeout    600s;
+    client_max_body_size  100m;
+
+    location / {
+      proxy_pass            ${backend.upstream};
+      proxy_set_header      Host $host;
+      proxy_set_header      X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header      X-Forwarded-Proto $scheme;
+      proxy_set_header      X-Forwarded-Host $host;
+${backend.upstream.startsWith("https:") ? "      proxy_ssl_server_name on;\n" : ""}    }
+${generateTweakLocations({ urls: settings.tweaks.server?.[backend.hostname]?.urls ?? [] })}  }
+`;
+}
+
+/** Whether a WebHare's current registration (not the one it's sending now) has a server name */
+function hadServerName(clientid: string, servername: string) {
+  const current = config.currentConfig.clients.find(client => client.id === clientid);
+  return Boolean(current?.hosts.some(host => host.servernames.some(name => name.toLowerCase() === servername)));
+}
+
+/** Check static backends against the admin hostname and the hostnames registered by WebHares. nginx would only warn
+    about a duplicate server_name and use the first server block, so one of them would silently stop working.
+    A WebHare that's registering now (override_client) is refused if it newly claims the hostname of a static backend.
+    Other conflicts throw if strict, otherwise the static backend is left out: a WebHare that already had the hostname
+    keeps it
+    @returns The static backends without conflicts */
+function checkStaticBackendConflicts(staticBackends: config.StaticBackend[], clients: config.Client[], adminhostname: string | undefined, override_client: config.Client | undefined, strict: boolean) {
+  return staticBackends.filter(backend => {
+    let conflict = '';
+    if (adminhostname && backend.hostname === adminhostname.toLowerCase())
+      conflict = `Static backend '${backend.hostname}' (${backend.file}) is the admin hostname of this proxy`;
+
+    for (const client of clients)
+      if (client.hosts.some(host => host.servernames.some(name => name.toLowerCase() === backend.hostname))) {
+        conflict = `Hostname '${backend.hostname}' is a static backend of this proxy (${backend.file}) and can't also be registered by WebHare '${client.id}'`;
+        if (client === override_client && !hadServerName(client.id, backend.hostname))
+          throw new Error(conflict);
+      }
+
+    if (!conflict)
+      return true;
+    if (strict)
+      throw new Error(conflict);
+    console.error(`[configserver] Leaving out static backend: ${conflict}`);
+    return false;
+  });
+}
+
+/** Generate the nginx configuration
+    @param override_client - A WebHare that's registering: use this configuration for it
+    @param options.strict - Throw for invalid or conflicting static backends instead of leaving them out. Used by
+      --regenerate: whoever changed a static backend learns about the problem. The configserver itself must keep working
+      for the WebHares despite a bad static backend file */
+export function generateNginxConfig(override_client?: config.Client, options?: { strict?: boolean }) {
   const tweaks = config.loadTweaks();
   let configFile = "";
 
@@ -162,6 +275,7 @@ http {
 
   const port_insecure = parseInt(process.env["WEBHAREPROXY_INSECUREPORT"] || "0") || 80;
   const port_secure = parseInt(process.env["WEBHAREPROXY_SECUREPORT"] || "0") || 443;
+  const listen: ListenSettings = { ip4bindto, port_insecure, port_secure };
 
   const ssl_config_dir = Tools.ensureStorageDir("etc/ssl_config");
   const serverprolog = "    server_tokens off;\n    http2 on;\n";
@@ -178,16 +292,12 @@ http {
     configFile += `
     server {
       ${serverprolog}
-      listen [::]:${port_insecure};
-      listen ${ip4bindto}${port_insecure};
-      listen [::]:${port_secure} ssl;
-      listen ${ip4bindto}${port_secure} ssl;
-      server_name ${adminhostname};
+${listenDirectives(listen, false, "      ")}${listenDirectives(listen, true, "      ")}      server_name ${adminhostname};
       ssl_certificate ${certpath};
       ssl_certificate_key ${keypath};
 
       #WebHare 4.30 default cipher list:
-      ssl_ciphers ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA256:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES256-SHA384:ECDHE-RSA-AES256-SHA:ECDHE-RSA-AES128-SHA256:ECDHE-RSA-AES128-SHA:DHE-RSA-AES256-GCM-SHA384:DHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-SHA256:DHE-RSA-AES256-SHA:DHE-RSA-AES128-SHA256:DHE-RSA-AES128-SHA;
+      ssl_ciphers ${defaultSSLCiphers};
 
       proxy_http_version    1.1;
       #  proxy_request_buffering off;
@@ -214,6 +324,11 @@ http {
     else
       clients.push(override_client);
   }
+
+  const strict = options?.strict ?? false;
+  const staticBackends = checkStaticBackendConflicts(
+    config.loadStaticBackends(strict ? undefined : error => console.error(`[configserver] Leaving out static backend: ${error}`)),
+    clients, adminhostname, override_client, strict);
 
   clients.forEach(client => {
     if (client.version < min_supported_version || client.version > max_supported_version) {
@@ -306,6 +421,16 @@ http {
     });
   });
 
+  const staticBackendSettings: StaticBackendSettings = {
+    listen,
+    serverprolog,
+    ssl_config_dir,
+    acme_webroot: Tools.ensureStorageDir(acmeWebrootPath),
+    tweaks
+  };
+  for (const backend of staticBackends)
+    configFile += generateStaticBackendConfig(backend, staticBackendSettings);
+
   configFile += "  server { \n" + serverprolog;
 
   allports.forEach(port => {
@@ -334,11 +459,22 @@ type ChildProcessOutput = {
   stderr: string;
 };
 
+let testcounter = 0;
+
 /** Test a configuration with nginx -t. Throws if it's invalid */
 export async function testNginxConfig(configdata: string) {
-  // Write the temporary config file
-  const testpath = Tools.ensureStorageDir("var") + "/nginx.conf.test";
+  // Write the temporary config file. Its name is unique, as RPCs, the certificate task and a separate --regenerate may
+  // test a configuration at the same time
+  const testpath = `${Tools.ensureStorageDir("var")}/nginx.conf.test.${process.pid}.${++testcounter}`;
   fs.writeFileSync(testpath, configdata);
+  try {
+    await runNginxTest(testpath);
+  } finally {
+    fs.rmSync(testpath, { force: true });
+  }
+}
+
+async function runNginxTest(testpath: string) {
 
   // Run the process, catch the return code and output
   let process2!: child_process.ChildProcess;
