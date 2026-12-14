@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   packages: write
+  pull-requests: write # ci.yml's publish job comments the published images on the PR (it only runs on push)
 
 jobs:
   ci:

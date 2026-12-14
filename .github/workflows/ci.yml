@@ -50,6 +50,8 @@ jobs:
       image_tag: ${{ steps.metadata.outputs.image_tag }}
       ghcr_image: ${{ steps.metadata.outputs.ghcr_image }}
       temporary_image: ${{ steps.metadata.outputs.temporary_image }}
+      commit_sha: ${{ steps.metadata.outputs.commit_sha }}
+      ref_name: ${{ steps.metadata.outputs.ref_name }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -87,6 +89,8 @@ jobs:
             echo "image_tag=${COMMIT_TAG:-$REF_SLUG}"
             echo "ghcr_image=ghcr.io/${GITHUB_REPOSITORY,,}:${COMMIT_TAG:-$REF_SLUG}"
             echo "temporary_image=ghcr.io/${GITHUB_REPOSITORY,,}:${REF_SLUG}-${REF_SHA}"
+            echo "commit_sha=$REF_SHA"
+            echo "ref_name=$REF_NAME"
           } >> "$GITHUB_OUTPUT"
 
       - name: Build proxy image
@@ -152,13 +156,20 @@ jobs:
     needs: [build, test, all-tests-passed]
     if: github.event_name == 'push' && !inputs.scheduled
     runs-on: ${{ vars.WHBUILD_RUNNER && fromJSON(vars.WHBUILD_RUNNER) || 'ubuntu-26.04' }}
-    permissions:
+    permissions: # job-level permissions replace the workflow-level ones. Callers must grant pull-requests: write too
       contents: read
       packages: write
+      pull-requests: write # to comment the published images on the PR
     env:
       DOCKERHUB_REGISTRY_USER: ${{ vars.DOCKERHUB_REGISTRY_USER }}
       DOCKERHUB_REGISTRY_PASSWORD: ${{ secrets.DOCKERHUB_REGISTRY_PASSWORD }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Publish to GitHub Container Registry
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -171,9 +182,10 @@ jobs:
           podman push "$GHCR_IMAGE"
           echo ""
           echo "Pushed $GHCR_IMAGE"
-          echo "To install: SV install $GHCR_IMAGE proxy@<server>"
+          echo "To install: SV install -s $GHCR_IMAGE proxy@<server>"
 
       - name: Publish to Docker Hub
+        id: dockerhub
         if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && env.DOCKERHUB_REGISTRY_PASSWORD != ''
         env:
           IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
@@ -187,3 +199,21 @@ jobs:
           echo "$DOCKERHUB_REGISTRY_PASSWORD" | podman login docker.io -u "$DOCKERHUB_REGISTRY_USER" --password-stdin
           podman tag "$GHCR_IMAGE" "docker.io/webhare/proxy:${IMAGE_TAG}"
           podman push "docker.io/webhare/proxy:${IMAGE_TAG}"
+          echo "public_images=docker.io/webhare/proxy:${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Comment published images on PR
+        # Also stores the image list so pr-image-comment.yml can comment on PRs opened after this job finished
+        uses: actions/github-script@v7
+        env:
+          CI_COMMIT_SHA: ${{ needs.build.outputs.commit_sha }}
+          CI_COMMIT_REF_NAME: ${{ needs.build.outputs.ref_name }}
+          BUILD_IMAGE: ${{ needs.build.outputs.temporary_image }}
+          BRANCH_IMAGES: ${{ needs.build.outputs.ghcr_image }}
+          PUBLIC_IMAGES: ${{ steps.dockerhub.outputs.public_images }}
+        with:
+          script: await require('./.github/scripts/deployed-images-comment.cjs').afterDeploy({ github, context, core })
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deployed-images
+          path: deployed-images/

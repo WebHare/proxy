@@ -37,6 +37,8 @@ Extra configuration files can also be dropped as `*.conf` into `/opt/webhare-pro
 
 Configuration files dropped as `*.conf` into `/opt/webhare-proxy-data/etc/nginx-adminserver/` will be included on the admin hostname (configured by WEBHAREPROXY_ADMINHOSTNAME)
 
+To forward a hostname to a backend that isn't a WebHare, see [static backends](doc/static-backends.md).
+
 If you're using the host network namespcae, nginx can be told to bind to a specific IPv4 address by setting the WEBHAREPROXY_BINDTO_IPV4 environment variable.
 
 If you want to remap the listen ports, set the environment variables WEBHAREPROXY_INSECUREPORT and WEBHAREPROXY_SECUREPORT.

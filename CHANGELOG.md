@@ -1,4 +1,10 @@
 # Changelog
+## Unreleased
+- Add static backends: hostnames forwarded to a backend that isn't a WebHare, configured in `/data/etc/static-backends/*.yml`. See [doc/static-backends.md](doc/static-backends.md)
+- Request Let's Encrypt certificates for static backends when `WEBHAREPROXY_LETSENCRYPTEMAIL` is set
+- Delete the certificates of removed static backends
+- `registerProxyClient` refuses hostnames that are configured as a static backend
+
 ## 5.0.0
 - The image is now based on CentOS Stream 10 instead of AlmaLinux 10, and is built and tested with Podman instead of Docker
 - Images are built by GitHub Actions and published to `ghcr.io/webhare/proxy` and Docker Hub

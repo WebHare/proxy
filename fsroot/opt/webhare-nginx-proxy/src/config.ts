@@ -77,6 +77,106 @@ export function loadTweaks(): ConfigTweaks {
   return {};
 }
 
+/* A hostname we can safely put in the nginx configuration and request a certificate for: lowercase DNS labels, at
+   least two of them, no wildcards */
+const hostnameRegExp = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
+
+/* The host part of an upstream URL: an IPv4 address or a bracketed IPv6 address, with an optional port. nginx resolves
+   hostnames in proxy_pass when it loads its configuration and refuses to start if that fails, which would take down
+   every site on the proxy. This also refuses characters that new URL() accepts in hostnames, such as ';', '{' and
+   quotes, which would inject nginx directives */
+const upstreamHostRegExp = /^([0-9]{1,3}(\.[0-9]{1,3}){3}|\[[0-9a-f:.]+\])(:[0-9]{1,5})?$/;
+
+/** Parse an upstream URL, eg http://127.0.0.1:18080, and return it as protocol and host only */
+function parseUpstream(upstream: string, ctx: z.RefinementCtx) {
+  let url;
+  try {
+    url = new URL(upstream);
+  } catch {
+    ctx.addIssue({ code: "custom", message: `Invalid upstream URL '${upstream}'` });
+    return z.NEVER;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    ctx.addIssue({ code: "custom", message: `Upstream '${upstream}' must be an http: or https: URL` });
+  else if (url.username || url.password || url.pathname !== "/" || url.search || url.hash)
+    ctx.addIssue({ code: "custom", message: `Upstream '${upstream}' must not contain credentials, a path, a query or a fragment` });
+  else if (!upstreamHostRegExp.test(url.host))
+    ctx.addIssue({ code: "custom", message: `Upstream '${upstream}' must use an IP address, not '${url.host}'` });
+  return `${url.protocol}//${url.host}`;
+}
+
+const StaticBackendFileFormat = z.strictObject({
+  hostname: z.string().regex(hostnameRegExp, "The hostname must be a lowercase DNS name without wildcards"),
+  upstream: z.string().transform(parseUpstream)
+});
+
+export type StaticBackend = {
+  hostname: string;
+  /** The upstream as protocol and host, eg http://127.0.0.1:18080 */
+  upstream: string;
+  /** The file that configured this backend */
+  file: string;
+};
+
+/** The folder with the static backends, one *.yml file per backend */
+export const staticBackendsPath = "etc/static-backends";
+
+/** The static backend files: only *.yml, so temporary files (eg servermgmt's <name>.yml.tmp) and editor backups are
+    ignored. Sorted to keep the generated configuration stable */
+function listStaticBackendFiles() {
+  const backendsDir = getDataPath(staticBackendsPath);
+  if (!fs.existsSync(backendsDir))
+    return [];
+  return fs.readdirSync(backendsDir).filter(name => name.endsWith(".yml") && !name.startsWith(".")).sort().map(name => `${backendsDir}/${name}`);
+}
+
+/** The hostnames in all static backend files, also the files that are invalid or conflict and are left out of the
+    configuration. Returns null if a file is unreadable or has no hostname: we then don't know all hostnames in use */
+export function listStaticBackendHostnames(): string[] | null {
+  const hostnames: string[] = [];
+  for (const file of listStaticBackendFiles()) {
+    let parsed;
+    try {
+      parsed = YAML.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      return null;
+    }
+    if (!parsed || typeof parsed !== "object" || typeof parsed.hostname !== "string")
+      return null;
+    //Normalized, so a file whose only mistake is the case of its hostname still keeps that hostname's certificate
+    hostnames.push(parsed.hostname.trim().toLowerCase());
+  }
+  return hostnames;
+}
+
+/** Read the static backends from etc/static-backends/*.yml
+    @param onError - Called for an invalid file or a hostname that another file already uses. That file is then skipped.
+      Without onError, these throw */
+export function loadStaticBackends(onError?: (message: string) => void): StaticBackend[] {
+  const backends: StaticBackend[] = [];
+  for (const file of listStaticBackendFiles()) {
+    let error;
+    try {
+      const parsed = StaticBackendFileFormat.safeParse(YAML.parse(fs.readFileSync(file, "utf8")));
+      if (!parsed.success)
+        error = `Invalid static backend ${file}: ${z.prettifyError(parsed.error)}`;
+      else if (backends.some(backend => backend.hostname === parsed.data.hostname))
+        error = `Static backend ${file} uses hostname '${parsed.data.hostname}', which is already configured by ${backends.find(backend => backend.hostname === parsed.data.hostname)!.file}`;
+      else
+        backends.push({ ...parsed.data, file });
+    } catch (e) { //eg a YAML syntax error
+      error = `Invalid static backend ${file}: ${e instanceof Error ? e.message : String(e)}`;
+    }
+
+    if (error) {
+      if (!onError)
+        throw new Error(error);
+      onError(error);
+    }
+  }
+  return backends;
+}
+
 /// Read the last valid configuration from disk
 export async function readSavedConfiguration() {
   try {
