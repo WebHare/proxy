@@ -4,6 +4,7 @@
 - Request Let's Encrypt certificates for static backends when `WEBHAREPROXY_LETSENCRYPTEMAIL` is set
 - Delete the certificates of removed static backends
 - `registerProxyClient` refuses hostnames that are configured as a static backend
+- Fix the admin host's certificate request when `WEBHAREPROXY_CERTBOT_OPTIONS` is set: the options were passed between `--email` and the address, so certbot refused them
 
 ## 5.0.0
 - The image is now based on CentOS Stream 10 instead of AlmaLinux 10, and is built and tested with Podman instead of Docker
