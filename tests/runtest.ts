@@ -32,6 +32,9 @@ function requestListener(req: http.IncomingMessage, res: http.ServerResponse) {
   } else if (req.url?.startsWith("/verify/")) {
     res.writeHead(404);
     res.end("Hello world");
+  } else if (req.url == "/echo/x-wh-proxy") {
+    res.writeHead(200);
+    res.end(JSON.stringify(req.headers["x-wh-proxy"] ?? null));
   } else {
     if (req.url && /addremoteip/.exec(req.url)) {
       res.setHeader("content-type", "text/html");
@@ -242,6 +245,15 @@ async function test() {
   const expect_servertiming = `remoteip;desc="${config.EXPECTSEENCONNECTIP || config.CONNECTIP}"`;
   if (response.headers["server-timing"] != expect_servertiming)
     throw new Error(`Server-timing returned header is not as expected, expect ${JSON.stringify(expect_servertiming)}, got ${JSON.stringify(response.headers["server-timing"])}`);
+
+  // A client's X-WH-Proxy header must not reach WebHare, or it could spoof its IP address
+  response = await request(`http://${config.PROXYIP}:${config.PORT_80}/echo/x-wh-proxy`,
+    {
+      headers: { host: 'test.example.com', 'x-wh-proxy': 'source=x;proto=https;for=1.2.3.4' },
+      method: 'GET'
+    });
+  if (response.statusCode != 200 || response.body !== "null")
+    throw new Error(`The client's X-WH-Proxy header was passed on to the backend: ${response.statusCode} ${response.body}`);
 
   await testStaticBackend();
 }

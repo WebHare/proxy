@@ -65,6 +65,8 @@ function generateLocationConfig(client: config.Client, host: config.ClientHost, 
       proxy_set_header      X-Forwarded-For $proxy_add_x_forwarded_for;
       proxy_set_header      X-Forwarded-Proto $scheme;
       proxy_set_header      X-WebHare-Proxy ${client.proxyid};
+      # WebHare trusts X-WH-Proxy (client IP, scheme, binding) over X-Forwarded-For: never pass on the client's
+      proxy_set_header      X-WH-Proxy "";
       add_header            X-Accel-Redirect $upstream_http_x_next_accel_redirect;
       proxy_hide_header     X-Next-Accel-Redirect;
       add_header            X-Accel-Buffering $upstream_http_x_next_accel_buffering;
@@ -88,6 +90,8 @@ function generateLocationConfig(client: config.Client, host: config.ClientHost, 
       proxy_set_header      X-Forwarded-For $proxy_add_x_forwarded_for;
       proxy_set_header      X-Forwarded-Proto $scheme;
       proxy_set_header      X-WebHare-Proxy ${client.proxyid};
+      # WebHare trusts X-WH-Proxy (client IP, scheme, binding) over X-Forwarded-For: never pass on the client's
+      proxy_set_header      X-WH-Proxy "";
     }
 `;
   return result;

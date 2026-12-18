@@ -1,5 +1,6 @@
 # Changelog
 ## Unreleased
+- Security: no longer pass on an `X-WH-Proxy` header sent by the client. WebHare trusts this header on its trusted port, so clients could spoof their IP address (bypassing IP-based access rules and rate limiting) and the request scheme
 - Add static backends: hostnames forwarded to a backend that isn't a WebHare, configured in `/data/etc/static-backends/*.yml`. See [doc/static-backends.md](doc/static-backends.md)
 - Request Let's Encrypt certificates for static backends when `WEBHAREPROXY_LETSENCRYPTEMAIL` is set
 - Delete the certificates of removed static backends
