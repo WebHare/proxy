@@ -2,7 +2,7 @@
 ERRORCODE=0
 
 # Find emergency log errors
-EMERGENCY="$(cat /data/log/emerg.log 2>/dev/null | tail -n 1)"
+EMERGENCY="$(cat "${WEBHAREPROXY_DATAROOT}log/emerg.log" 2>/dev/null | tail -n 1)"
 
 if [ -n "$EMERGENCY" ]; then
   echo "$EMERGENCY"
@@ -10,7 +10,7 @@ if [ -n "$EMERGENCY" ]; then
 fi
 
 # Test whether nginx configuration is not in a broken state
-if ! nginx -c /opt/webhare-proxy-data/etc/nginx.conf -t ; then
+if ! nginx -c "${WEBHAREPROXY_DATAROOT}etc/nginx.conf" -t ; then
   echo "nginx configuration is broken"
   ERRORCODE=1
 fi

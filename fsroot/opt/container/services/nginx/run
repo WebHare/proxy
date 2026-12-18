@@ -25,6 +25,18 @@ if [ -n "$WEBHAREPROXY_ADMINHOSTNAME" ]; then
   ensurekey "${WEBHAREPROXY_ADMINHOSTNAME}" "${WEBHAREPROXY_ADMINHOSTNAME}"
 fi
 
+# At container start, wait for the configserver's first configuration (init.sh removes the marker). nginx can't switch to
+# every change with a reload (eg the paths older versions generated), so it shouldn't start with an outdated
+# configuration from the data volume. If the configserver doesn't get there, start with the existing configuration
+CURRENTMARKER="${WEBHAREPROXY_DATAROOT}var/nginx-config-current"
+for _ in {1..600}; do
+  [ -f "$CURRENTMARKER" ] && break
+  sleep .1
+done
+if [ ! -f "$CURRENTMARKER" ]; then
+  echo "The configserver hasn't generated the nginx configuration yet, starting with the existing configuration"
+fi
+
 while [ ! -f "$WEBHAREPROXY_DATAROOT"/etc/nginx.conf ]; do
   echo "nginx is waiting for its config file to appear..."
   sleep .3

@@ -508,23 +508,22 @@ export async function applyNginxConfig(configdata: string, saveconfig?: boolean)
   fs.writeFileSync(testpath, configdata);
   fs.renameSync(testpath, finalpath);
 
-  // Reload the configuration of nginx if its running
-  let nginxpid;
-  try {
-    nginxpid = fs.readFileSync(Tools.getDataPath("var/nginx.pid"));
-  } catch (ignore) {
+  /* Make nginx use the configuration. reload.sh checks whether nginx runs, and restarts it if it rejects the new
+     configuration. Don't check nginx's pid file here: a reload that changes the pid file's path can delete it */
+  let proc: child_process.ChildProcess;
+  const outputPromise = new Promise<ChildProcessOutput>(resolve => proc = child_process.exec(`${process.env.WEBHAREPROXY_FSROOT}opt/container/reload.sh`, (e, stdout, stderr) => resolve({ e, stdout, stderr })));
+  const process_result = await new Promise(resolve => proc.on("exit", resolve));
+  const output = await outputPromise;
 
-  }
-  if (nginxpid && nginxpid.toString()) {
-    let proc: child_process.ChildProcess;
-    const outputPromise = new Promise<ChildProcessOutput>(resolve => proc = child_process.exec(`${process.env.WEBHAREPROXY_FSROOT}opt/container/reload.sh`, (e, stdout, stderr) => resolve({ e, stdout, stderr })));
-    const process_result = await new Promise(resolve => proc.on("exit", resolve));
-    const output = await outputPromise;
+  if (process_result !== 0)
+    throw new Error("Error reloading new configuration: " + output.stdout + output.stderr);
+  if (output.stdout.trim())
+    console.log(output.stdout.trim());
 
-    // Test if reload went ok
-    if (process_result !== 0)
-      throw new Error("Error reloading new configuration: " + output.stdout + output.stderr);
-  }
+  /* At container start the nginx service waits for this marker, so nginx starts with this configuration and not with
+     the one an older version left on the data volume. Set it after reload.sh, so that doesn't signal an nginx that's
+     still starting */
+  fs.writeFileSync(Tools.getDataPath("var/nginx-config-current"), "");
 
   if (saveconfig)
     await config.saveConfiguration();

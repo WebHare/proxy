@@ -264,4 +264,56 @@ if has_certificate static.example.com || has_certificate orphan.example.com; the
   exit 1
 fi
 
+# Versions before 5.0 generated paths like /data//cache/maincache. nginx refuses to reload from such a configuration (a
+# cache zone's path changed), which left proxies running their old configuration after an upgrade
+NGINXSERVICE=/opt/container/services/nginx
+function make_config_outdated()
+{
+  podman exec "$CONTAINERNAME" sed -i 's#/data/#/data//#g' /data/etc/nginx.conf
+}
+# Print the pid of the nginx master once it runs (the service's run script execs nginx)
+function wait_nginx_master()
+{
+  podman exec "$CONTAINERNAME" bash -c "for _ in {1..900}; do PID=\"\$(cat $NGINXSERVICE/supervise/pid 2>/dev/null)\"; if [ -n \"\$PID\" ] && [[ \"\$(ps -o comm= -p \"\$PID\")\" == *nginx* ]]; then echo \"\$PID\"; exit 0; fi; sleep .1; done; exit 1"
+}
+
+# nginx runs an outdated configuration: reloading fails, so reload.sh must restart nginx
+make_config_outdated
+podman exec "$CONTAINERNAME" sv restart "$NGINXSERVICE"
+OLDMASTER="$(wait_nginx_master)"
+if ! REGENERATE_OUTPUT="$(regenerate 2>&1)"; then
+  echo "$REGENERATE_OUTPUT"
+  echo "Regenerating failed with nginx running an outdated configuration"
+  exit 1
+fi
+if ! grep -q "nginx restarted with the new configuration" <<< "$REGENERATE_OUTPUT"; then
+  echo "$REGENERATE_OUTPUT"
+  echo "Expected reload.sh to restart nginx, which can't reload from the outdated configuration"
+  exit 1
+fi
+if [ "$(wait_nginx_master)" == "$OLDMASTER" ]; then
+  echo "nginx wasn't restarted"
+  exit 1
+fi
+
+# At container start the configuration from the data volume is outdated: nginx must start with the configuration the
+# configserver generates, so a reload doesn't need a restart. Do what a container start does: init.sh removes the marker
+make_config_outdated
+podman exec "$CONTAINERNAME" sv stop /opt/container/services/configserver "$NGINXSERVICE"
+podman exec "$CONTAINERNAME" rm -f /data/var/nginx-config-current
+podman exec "$CONTAINERNAME" sv start "$NGINXSERVICE" /opt/container/services/configserver
+if ! wait_nginx_master > /dev/null; then
+  echo "nginx didn't start after restarting the services"
+  exit 1
+fi
+if podman exec "$CONTAINERNAME" grep -q '/data//' /data/etc/nginx.conf; then
+  echo "nginx started before the configserver generated the configuration"
+  exit 1
+fi
+if ! REGENERATE_OUTPUT="$(regenerate 2>&1)" || grep -q "restart" <<< "$REGENERATE_OUTPUT"; then
+  echo "$REGENERATE_OUTPUT"
+  echo "Expected nginx to reload the configuration without a restart"
+  exit 1
+fi
+
 echo "** all tests succeeded"
