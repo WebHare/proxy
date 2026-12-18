@@ -1,5 +1,5 @@
 # Changelog
-## Unreleased
+## 5.1.1
 - Fix nginx not using new configurations after an upgrade from a version before 5.0: nginx couldn't reload from the old configuration (its paths contained `//`), and that failure was ignored, so the proxy kept running its old configuration (without the 5.1.0 `X-WH-Proxy` fix) until nginx was restarted
 - At container start nginx now waits (at most a minute) for the configuration the configserver generates, instead of starting with the configuration left on the data volume
 - Reloading nginx checks that it applied the new configuration and restarts nginx if it didn't. It no longer depends on nginx's pid file
