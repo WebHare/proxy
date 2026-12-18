@@ -1,5 +1,5 @@
 #!/bin/bash
 if [ "$1" == "access" ]; then
-  exec tail -f /opt/webhare-proxy-data/log/access.log
+  exec tail -f "${WEBHAREPROXY_DATAROOT}log/access.log"
 fi
-exec tail -f /opt/webhare-proxy-data/log/error.log
+exec tail -f "${WEBHAREPROXY_DATAROOT}log/error.log"
